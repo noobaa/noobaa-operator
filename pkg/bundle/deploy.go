@@ -6410,7 +6410,7 @@ spec:
                   resource: limits.memory
 `
 
-const Sha256_deploy_internal_statefulset_core_yaml = "7168a1470cf2ef8a88bd4c6084fe33cabae6b6c14a84019767be05671d54de9d"
+const Sha256_deploy_internal_statefulset_core_yaml = "5247ac2e0cf4fcb164cfd60f523b06b436d67622837b1b2cc9c6b723be6eabbd"
 
 const File_deploy_internal_statefulset_core_yaml = `apiVersion: apps/v1
 kind: StatefulSet
@@ -6424,6 +6424,7 @@ spec:
     matchLabels:
       noobaa-core: noobaa
   serviceName: noobaa-mgmt
+  podManagementPolicy: Parallel
   # OnDelete: RollingUpdate waits for Ready after each pod; HA standbys never
   # become Ready, so the roll stalls after the standby and never updates the
   # leader. With OnDelete, operator will detect template/hash drift and delete outdated pods itself.
