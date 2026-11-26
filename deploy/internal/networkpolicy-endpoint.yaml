@@ -30,7 +30,7 @@ spec:
       port: 14443
     - protocol: TCP
       port: 15443
-    # N2N ICE listens on a random port in this range (see noobaa-core rpc_n2n_agent)
+    # N2N listens on a port in this range (WSS by default, ICE fallback; see noobaa-core rpc_n2n_agent)
     - protocol: TCP
       port: 60101
       endPort: 60600

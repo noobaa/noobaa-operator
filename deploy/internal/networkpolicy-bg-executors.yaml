@@ -10,6 +10,14 @@ spec:
       noobaa-bg-executors: noobaa
   policyTypes:
   - Ingress
-  # Deny all ingress until metrics/MQ Services land. Executors are outbound-only
-  # for now (RPC to core/scanner, Postgres, future message queue).
-  ingress: []
+  # Executors copy replicated objects through an in-process S3 handler and run a local N2N agent
+  # (LOCAL_N2N_AGENT) like an endpoint, so same-namespace pods (e.g. pv-pool agents) can reach it
+  # for block I/O. Everything else stays denied until metrics/MQ Services land.
+  ingress:
+  - from:
+    - podSelector: {}
+    ports:
+    # N2N listens on a port in this range (WSS by default, ICE fallback; see noobaa-core rpc_n2n_agent)
+    - protocol: TCP
+      port: 60101
+      endPort: 60600

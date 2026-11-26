@@ -4528,7 +4528,7 @@ data:
     shared_preload_libraries = 'pg_stat_statements'
 `
 
-const Sha256_deploy_internal_deployment_bg_executors_yaml = "a2bed5819cbe5b1ecf28b7c1b2f9a9c72847c4555eecc5c64142b7b6698eb6c3"
+const Sha256_deploy_internal_deployment_bg_executors_yaml = "054019b3af3239a5edad57543b9f054b3df240d609608c99eed02d56948f62d0"
 
 const File_deploy_internal_deployment_bg_executors_yaml = `apiVersion: apps/v1
 kind: Deployment
@@ -4614,6 +4614,10 @@ spec:
           env:
             - name: BG_WORKERS_MODE
               value: executor
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
             - name: NOOBAA_DISABLE_COMPRESSION
               valueFrom:
                 configMapKeyRef:
@@ -4635,9 +4639,14 @@ spec:
                   name: noobaa-config
                   key: NOOBAA_METRICS_AUTH_ENABLED
             - name: MGMT_ADDR
+            - name: SYSLOG_ADDR
             - name: BG_ADDR
             - name: MD_ADDR
             - name: HOSTED_AGENTS_ADDR
+            - name: LOCAL_MD_SERVER
+              value: "true"
+            - name: LOCAL_N2N_AGENT
+              value: "true"
             - name: POSTGRES_HOST
             - name: POSTGRES_HOST_RO
             - name: POSTGRES_PORT
@@ -5249,7 +5258,7 @@ metadata:
     app: noobaa
 `
 
-const Sha256_deploy_internal_networkpolicy_bg_executors_yaml = "2eeb1c2b94078c5f35d430044a5a8f19ef1368ac6e64dc054cc657e720eef517"
+const Sha256_deploy_internal_networkpolicy_bg_executors_yaml = "b692a9b26be3ac32aa6178d59e0c429dd58f9af64dd577c68d3cf9de81bd4288"
 
 const File_deploy_internal_networkpolicy_bg_executors_yaml = `apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -5263,9 +5272,17 @@ spec:
       noobaa-bg-executors: noobaa
   policyTypes:
   - Ingress
-  # Deny all ingress until metrics/MQ Services land. Executors are outbound-only
-  # for now (RPC to core/scanner, Postgres, future message queue).
-  ingress: []
+  # Executors copy replicated objects through an in-process S3 handler and run a local N2N agent
+  # (LOCAL_N2N_AGENT) like an endpoint, so same-namespace pods (e.g. pv-pool agents) can reach it
+  # for block I/O. Everything else stays denied until metrics/MQ Services land.
+  ingress:
+  - from:
+    - podSelector: {}
+    ports:
+    # N2N listens on a port in this range (WSS by default, ICE fallback; see noobaa-core rpc_n2n_agent)
+    - protocol: TCP
+      port: 60101
+      endPort: 60600
 `
 
 const Sha256_deploy_internal_networkpolicy_bg_workers_yaml = "be024dd6a1dc95966015d3ffac666a28de3a63bc2b3fdaae0fec95a681d85515"
@@ -5364,7 +5381,7 @@ spec:
       port: 9187
 `
 
-const Sha256_deploy_internal_networkpolicy_endpoint_yaml = "089096e7f76f6099d2fe5e0a46f1a6788aa58c6243712acf0e8fdcb07213a049"
+const Sha256_deploy_internal_networkpolicy_endpoint_yaml = "4a680633eb9dee26056569e6bb2ff936fee57722f1df3e8e182617e42f79db2d"
 
 const File_deploy_internal_networkpolicy_endpoint_yaml = `apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -5398,7 +5415,7 @@ spec:
       port: 14443
     - protocol: TCP
       port: 15443
-    # N2N ICE listens on a random port in this range (see noobaa-core rpc_n2n_agent)
+    # N2N listens on a port in this range (WSS by default, ICE fallback; see noobaa-core rpc_n2n_agent)
     - protocol: TCP
       port: 60101
       endPort: 60600
@@ -5421,7 +5438,7 @@ spec:
       port: 15443
 `
 
-const Sha256_deploy_internal_networkpolicy_pvpool_yaml = "bf0a2f786bc4e0e1f199abbd0ca2f24f186b58e21d5c95ed9b1ca8380eaed9de"
+const Sha256_deploy_internal_networkpolicy_pvpool_yaml = "06d6191baebf00f184acf472c1c230390a6005ed94017616ca30062ac0f733aa"
 
 const File_deploy_internal_networkpolicy_pvpool_yaml = `apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -5440,7 +5457,7 @@ spec:
   - from:
     - podSelector: {}
     ports:
-    # N2N ICE listens on a random port in this range (see noobaa-core rpc_n2n_agent)
+    # N2N listens on a port in this range (WSS by default, ICE fallback; see noobaa-core rpc_n2n_agent)
     - protocol: TCP
       port: 60101
       endPort: 60600
