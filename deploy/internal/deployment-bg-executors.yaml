@@ -82,6 +82,10 @@ spec:
           env:
             - name: BG_WORKERS_MODE
               value: executor
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
             - name: NOOBAA_DISABLE_COMPRESSION
               valueFrom:
                 configMapKeyRef:
@@ -103,9 +107,14 @@ spec:
                   name: noobaa-config
                   key: NOOBAA_METRICS_AUTH_ENABLED
             - name: MGMT_ADDR
+            - name: SYSLOG_ADDR
             - name: BG_ADDR
             - name: MD_ADDR
             - name: HOSTED_AGENTS_ADDR
+            - name: LOCAL_MD_SERVER
+              value: "true"
+            - name: LOCAL_N2N_AGENT
+              value: "true"
             - name: POSTGRES_HOST
             - name: POSTGRES_HOST_RO
             - name: POSTGRES_PORT
