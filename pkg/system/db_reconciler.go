@@ -131,10 +131,11 @@ func (r *Reconciler) cleanupStandaloneDB() error {
 		return nil
 	}
 
-	// The StatefulSet DB manifest uses the default Retain policy. Refuse to delete a
-	// customized StatefulSet whose deletion would garbage-collect the DB PVCs.
+	// Skip cleanup if deleting the StatefulSet would also delete its PVCs.
+	// Continue normal reconciliation so this policy does not block the system.
 	if policy := sts.Spec.PersistentVolumeClaimRetentionPolicy; policy != nil && policy.WhenDeleted == appsv1.DeletePersistentVolumeClaimRetentionPolicyType {
-		return fmt.Errorf("cannot remove StatefulSet DB %s: set PVC retention policy whenDeleted to Retain to preserve DB PVCs", standaloneDBNamespacedName)
+		r.Logger.Warnf("skipping StatefulSet DB cleanup for %s: PVC retention policy whenDeleted is Delete; keeping the StatefulSet and its PVCs", standaloneDBNamespacedName)
+		return nil
 	}
 
 	r.Logger.Infof("removing StatefulSet DB %s", standaloneDBNamespacedName)
