@@ -15,6 +15,7 @@ import (
 	"github.com/noobaa/noobaa-operator/v5/pkg/options"
 	"github.com/noobaa/noobaa-operator/v5/pkg/util"
 	secv1 "github.com/openshift/api/security/v1"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -87,6 +88,11 @@ func (r *Reconciler) ReconcileCNPGCluster() error {
 		return fmt.Errorf("cnpg cluster is not ready")
 	}
 
+	// Clean up the StatefulSet DB now that CNPG is ready, retaining its PVCs.
+	if err := r.cleanupStandaloneDB(); err != nil {
+		return err
+	}
+
 	// Reconcile backup configuration
 	if err := r.reconcileDBBackup(); err != nil {
 		r.cnpgLogError("got error reconciling backup. error: %v", err)
@@ -101,6 +107,37 @@ func (r *Reconciler) ReconcileCNPGCluster() error {
 	}
 
 	return nil
+}
+
+// cleanupStandaloneDB removes the StatefulSet DB once CNPG is ready.
+// PVCs are retained; StatefulSet DB creation remains supported until it is removed separately.
+func (r *Reconciler) cleanupStandaloneDB() error {
+	if !r.shouldReconcileCNPGCluster() || r.CNPGCluster == nil || !isClusterReady(r.CNPGCluster) || !r.CNPGCluster.DeletionTimestamp.IsZero() {
+		return nil
+	}
+
+	sts := &appsv1.StatefulSet{}
+	standaloneDBNamespacedName := client.ObjectKey{Namespace: r.NooBaa.Namespace, Name: r.NooBaaPostgresDB.Name}
+	if err := r.Client.Get(r.Ctx, standaloneDBNamespacedName, sts); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if !metav1.IsControlledBy(sts, r.NooBaa) || !sts.DeletionTimestamp.IsZero() {
+		return nil
+	}
+
+	// The StatefulSet DB manifest uses the default Retain policy. Refuse to delete a
+	// customized StatefulSet whose deletion would garbage-collect the DB PVCs.
+	if policy := sts.Spec.PersistentVolumeClaimRetentionPolicy; policy != nil && policy.WhenDeleted == appsv1.DeletePersistentVolumeClaimRetentionPolicyType {
+		return fmt.Errorf("cannot remove StatefulSet DB %s: set PVC retention policy whenDeleted to Retain to preserve DB PVCs", standaloneDBNamespacedName)
+	}
+
+	r.Logger.Infof("removing StatefulSet DB %s", standaloneDBNamespacedName)
+	// Kubernetes only checks the UID and resource version on deletion when we pass
+	// these preconditions. They prevent deleting a replacement StatefulSet or one
+	// changed after our checks, such as changing its PVC retention policy to Delete.
+	err := r.Client.Delete(r.Ctx, sts,
+		client.Preconditions{UID: &sts.UID, ResourceVersion: &sts.ResourceVersion})
+	return client.IgnoreNotFound(err)
 }
 
 // reconcileCNPGImageCatalog creates or updates the CNPG image catalog, mapping a desired major version to a desired db image
