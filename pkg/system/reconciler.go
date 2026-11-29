@@ -72,6 +72,8 @@ type Reconciler struct {
 	PostgresConnectionString string
 	ApplyCAsToPods           string // the path that will be applied to the core and endpoint pods in NODE_EXTRA_CA_CERTS
 
+	waitingForDBClientsToUseCNPG bool // retry cleanup while core or BG pods are still switching to CNPG; continue normal reconciliation
+
 	NooBaa                    *nbv1.NooBaa
 	ServiceAccount            *corev1.ServiceAccount
 	CoreApp                   *appsv1.StatefulSet
@@ -591,6 +593,9 @@ func (r *Reconciler) Reconcile() (res reconcile.Result, reconcileErr error) {
 	}
 
 	err = r.ReconcilePhases()
+	if r.waitingForDBClientsToUseCNPG {
+		res.RequeueAfter = 30 * time.Second
+	}
 
 	if err != nil {
 		if perr, isPERR := err.(*util.PersistentError); isPERR {
@@ -728,6 +733,12 @@ func (r *Reconciler) ReconcilePhases() error {
 	}
 	if err := r.ReconcilePhaseConfiguring(); err != nil {
 		return err
+	}
+	// Reconcile client configuration and serving core health before attempting DB cleanup.
+	if r.JoinSecret == nil {
+		if err := r.cleanupStandaloneDB(); err != nil {
+			return err
+		}
 	}
 	r.PrintMemUsage("Finishing")
 	return nil
