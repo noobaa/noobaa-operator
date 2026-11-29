@@ -88,11 +88,6 @@ func (r *Reconciler) ReconcileCNPGCluster() error {
 		return fmt.Errorf("cnpg cluster is not ready")
 	}
 
-	// Clean up the StatefulSet DB now that CNPG is ready, retaining its PVCs.
-	if err := r.cleanupStandaloneDB(); err != nil {
-		return err
-	}
-
 	// Reconcile backup configuration
 	if err := r.reconcileDBBackup(); err != nil {
 		r.cnpgLogError("got error reconciling backup. error: %v", err)
@@ -109,9 +104,10 @@ func (r *Reconciler) ReconcileCNPGCluster() error {
 	return nil
 }
 
-// cleanupStandaloneDB removes the StatefulSet DB once CNPG is ready.
+// cleanupStandaloneDB removes the StatefulSet DB once CNPG is ready and DB clients have switched to it.
 // PVCs are retained; StatefulSet DB creation remains supported until it is removed separately.
 func (r *Reconciler) cleanupStandaloneDB() error {
+	r.waitingForDBClientsToUseCNPG = false
 	if !r.shouldReconcileCNPGCluster() || r.CNPGCluster == nil || !isClusterReady(r.CNPGCluster) || !r.CNPGCluster.DeletionTimestamp.IsZero() {
 		return nil
 	}
@@ -125,6 +121,16 @@ func (r *Reconciler) cleanupStandaloneDB() error {
 		return nil
 	}
 
+	dbClientsReadyForCleanup, err := r.areDBClientsReadyForCleanup()
+	if err != nil {
+		return err
+	}
+	if !dbClientsReadyForCleanup {
+		r.waitingForDBClientsToUseCNPG = true
+		r.Logger.Infof("keeping StatefulSet DB %s: waiting for DB clients to switch to CNPG", standaloneDBNamespacedName)
+		return nil
+	}
+
 	// The StatefulSet DB manifest uses the default Retain policy. Refuse to delete a
 	// customized StatefulSet whose deletion would garbage-collect the DB PVCs.
 	if policy := sts.Spec.PersistentVolumeClaimRetentionPolicy; policy != nil && policy.WhenDeleted == appsv1.DeletePersistentVolumeClaimRetentionPolicyType {
@@ -135,9 +141,99 @@ func (r *Reconciler) cleanupStandaloneDB() error {
 	// Kubernetes only checks the UID and resource version on deletion when we pass
 	// these preconditions. They prevent deleting a replacement StatefulSet or one
 	// changed after our checks, such as changing its PVC retention policy to Delete.
-	err := r.Client.Delete(r.Ctx, sts,
+	err = r.Client.Delete(r.Ctx, sts,
 		client.Preconditions{UID: &sts.UID, ResourceVersion: &sts.ResourceVersion})
 	return client.IgnoreNotFound(err)
+}
+
+// areDBClientsReadyForCleanup checks that core and BG pods are configured to use CNPG
+// and at least one core pod is Running and Ready.
+// Check the pods themselves because existing pods may still have the old DB settings.
+func (r *Reconciler) areDBClientsReadyForCleanup() (bool, error) {
+	pods := &corev1.PodList{}
+	if err := r.Client.List(r.Ctx, pods, client.InNamespace(r.NooBaa.Namespace), client.MatchingLabels{"app": "noobaa"}); err != nil {
+		return false, err
+	}
+
+	// Records whether we found at least one core pod that Kubernetes reports as Running and Ready.
+	hasReadyCorePod := false
+
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		containerName := ""
+		switch {
+		case pod.Labels["noobaa-core"] == r.NooBaa.Name:
+			containerName = "core"
+		case pod.Labels["noobaa-bg-workers"] == r.NooBaa.Name:
+			containerName = "bg-workers"
+		case pod.Labels["noobaa-bg-executors"] == r.NooBaa.Name:
+			containerName = "bg-executors"
+		default:
+			continue
+		}
+		// Finished pods no longer connect to the DB, so they do not block cleanup.
+		if pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+			continue
+		}
+		// A terminating pod may still have open connections to the StatefulSet DB.
+		if !pod.DeletionTimestamp.IsZero() {
+			return false, nil
+		}
+
+		dbClientContainerFound := false
+		for j := range pod.Spec.Containers {
+			container := &pod.Spec.Containers[j]
+			if container.Name != containerName {
+				continue
+			}
+			dbClientContainerFound = true
+			if !r.isDBContainerConfiguredForCNPG(container, &pod.Spec) {
+				return false, nil
+			}
+		}
+		if !dbClientContainerFound {
+			return false, nil
+		}
+		if containerName == "core" && pod.Status.Phase == corev1.PodRunning && isPodReady(pod) {
+			hasReadyCorePod = true
+		}
+	}
+	return hasReadyCorePod, nil
+}
+
+func (r *Reconciler) isDBContainerConfiguredForCNPG(container *corev1.Container, podSpec *corev1.PodSpec) bool {
+	// Direct connection settings take precedence over the mounted CNPG host.
+	// Require explicit empty values so EnvFrom cannot supply an old DB address.
+	for _, name := range []string{"POSTGRES_HOST", "POSTGRES_CONNECTION_STRING", "POSTGRES_CONNECTION_STRING_PATH"} {
+		env := util.GetEnvVariable(&container.Env, name)
+		if env == nil || env.Value != "" || env.ValueFrom != nil {
+			return false
+		}
+	}
+	hostPath := util.GetEnvVariable(&container.Env, "POSTGRES_HOST_PATH")
+	if hostPath == nil || hostPath.ValueFrom != nil || hostPath.Value != postgresSecretMountPath+"/host" {
+		return false
+	}
+	// Find the volume mounted at /etc/postgres-secret without a subpath.
+	secretVolumeName := ""
+	for _, mount := range container.VolumeMounts {
+		if mount.MountPath == postgresSecretMountPath && mount.SubPath == "" && mount.SubPathExpr == "" {
+			secretVolumeName = mount.Name
+			break
+		}
+	}
+	if secretVolumeName == "" {
+		return false
+	}
+
+	// Check that the volume mounts all CNPG app secret keys using their original names.
+	for _, volume := range podSpec.Volumes {
+		if volume.Name == secretVolumeName {
+			secret := volume.Secret
+			return secret != nil && secret.SecretName == r.getClusterSecretName() && len(secret.Items) == 0
+		}
+	}
+	return false
 }
 
 // reconcileCNPGImageCatalog creates or updates the CNPG image catalog, mapping a desired major version to a desired db image
