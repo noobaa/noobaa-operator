@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -108,6 +109,7 @@ func (r *Reconciler) ReconcileCNPGCluster() error {
 // PVCs are retained; StatefulSet DB creation remains supported until it is removed separately.
 func (r *Reconciler) cleanupStandaloneDB() error {
 	r.waitingForDBClientsToUseCNPG = false
+	r.waitingForDBPVCsToBeRetained = false
 	if !r.shouldReconcileCNPGCluster() || r.CNPGCluster == nil || !isClusterReady(r.CNPGCluster) || !r.CNPGCluster.DeletionTimestamp.IsZero() {
 		return nil
 	}
@@ -138,6 +140,17 @@ func (r *Reconciler) cleanupStandaloneDB() error {
 		return nil
 	}
 
+	// Changing the policy to Retain does not immediately remove PVC owner references.
+	// Check current API state before deleting the StatefulSet or its pods.
+	pvcsRetained, err := r.areDBPVCsRetained(sts)
+	if err != nil {
+		return err
+	}
+	if !pvcsRetained {
+		r.waitingForDBPVCsToBeRetained = true
+		return nil
+	}
+
 	r.Logger.Infof("removing StatefulSet DB %s", standaloneDBNamespacedName)
 	// Kubernetes only checks the UID and resource version on deletion when we pass
 	// these preconditions. They prevent deleting a replacement StatefulSet or one
@@ -145,6 +158,40 @@ func (r *Reconciler) cleanupStandaloneDB() error {
 	err = r.Client.Delete(r.Ctx, sts,
 		client.Preconditions{UID: &sts.UID, ResourceVersion: &sts.ResourceVersion})
 	return client.IgnoreNotFound(err)
+}
+
+// areDBPVCsRetained checks that no PVC still references the StatefulSet DB or its pods as an owner.
+func (r *Reconciler) areDBPVCsRetained(sts *appsv1.StatefulSet) (bool, error) {
+	pvcMetadataList := &metav1.PartialObjectMetadataList{}
+	pvcMetadataList.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("PersistentVolumeClaimList"))
+	// Read directly from Kubernetes to avoid checking outdated owner references.
+	klient := util.KubeClient()
+	if err := klient.List(r.Ctx, pvcMetadataList, client.InNamespace(sts.Namespace)); err != nil {
+		return false, err
+	}
+	for _, pvcMetadata := range pvcMetadataList.Items {
+		for _, owner := range pvcMetadata.OwnerReferences {
+			if owner.UID == sts.UID {
+				r.Logger.Infof("keeping StatefulSet DB %s/%s: PVC %s still references it as an owner", sts.Namespace, sts.Name, pvcMetadata.Name)
+				return false, nil
+			}
+			// A PVC can also be owned by a DB pod. Deleting that pod could delete
+			// the PVC, so check references to current and previous DB pods.
+			if owner.Kind != "Pod" || owner.APIVersion != "v1" {
+				continue
+			}
+			// StatefulSet pod names are <StatefulSet name>-<index>, such as noobaa-db-pg-0.
+			podIndex, matches := strings.CutPrefix(owner.Name, sts.Name+"-")
+			if !matches {
+				continue
+			}
+			if _, err := strconv.ParseUint(podIndex, 10, 32); err == nil {
+				r.Logger.Infof("keeping StatefulSet DB %s/%s: PVC %s still references DB pod %s as an owner", sts.Namespace, sts.Name, pvcMetadata.Name, owner.Name)
+				return false, nil
+			}
+		}
+	}
+	return true, nil
 }
 
 // areDBClientsReadyForCleanup checks that core and BG pods are configured to use CNPG
