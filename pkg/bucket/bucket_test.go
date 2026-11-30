@@ -136,7 +136,7 @@ var _ = Describe("mergeQuotaForUpdate", func() {
 				// Unit uses NooBaa short suffixes (K,M,G,...) from GetBytesAndUnits / QuotaSizeToBytes, not Kubernetes GiB-style strings.
 				Size: &nb.SizeQuotaConfig{Value: 5, Unit: "G"},
 			}
-			mergedQuota, err := mergeQuotaForUpdate(existing, "b", "", "2")
+			mergedQuota, err := mergeQuotaForUpdate(existing, "b", "", "2", "")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(mergedQuota).To(Equal(nb.QuotaConfig{
 				Size:     &nb.SizeQuotaConfig{Value: 5, Unit: "G"},
@@ -151,7 +151,7 @@ var _ = Describe("mergeQuotaForUpdate", func() {
 				Size:     &nb.SizeQuotaConfig{Value: 1.5, Unit: "G"},
 				Quantity: &nb.QuantityQuotaConfig{Value: 10},
 			}
-			mergedQuota, err := mergeQuotaForUpdate(existing, "b", "", "3")
+			mergedQuota, err := mergeQuotaForUpdate(existing, "b", "", "3", "")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(mergedQuota.Size).NotTo(BeNil())
 			Expect(mergedQuota.Size.Value).To(Equal(1.5))
@@ -167,7 +167,7 @@ var _ = Describe("mergeQuotaForUpdate", func() {
 				Size: &nb.SizeQuotaConfig{Value: 5, Unit: "G"},
 				Mode: nb.QuotaModeStrict,
 			}
-			mergedQuota, err := mergeQuotaForUpdate(existing, "b", "", "2")
+			mergedQuota, err := mergeQuotaForUpdate(existing, "b", "", "2", "")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(mergedQuota.Mode).To(Equal(nb.QuotaModeStrict))
 			Expect(mergedQuota.Quantity.Value).To(Equal(2))
@@ -181,9 +181,34 @@ var _ = Describe("mergeQuotaForUpdate", func() {
 				Quantity: &nb.QuantityQuotaConfig{Value: 2},
 				Mode:     nb.QuotaModeStrict,
 			}
-			mergedQuota, err := mergeQuotaForUpdate(existing, "b", "0", "0")
+			mergedQuota, err := mergeQuotaForUpdate(existing, "b", "0", "0", "")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(mergedQuota).To(Equal(nb.QuotaConfig{}))
+		})
+	})
+
+	Context("when only strict mode is requested", func() {
+		It("omits size and quantity and keeps mode strict", func() {
+			existing := &nb.QuotaConfig{
+				Size:     &nb.SizeQuotaConfig{Value: 5, Unit: "G"},
+				Quantity: &nb.QuantityQuotaConfig{Value: 2},
+				Mode:     nb.QuotaModeAsync,
+			}
+			mergedQuota, err := mergeQuotaForUpdate(existing, "b", "", "", nb.QuotaModeStrict)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(mergedQuota).To(Equal(nb.QuotaConfig{Mode: nb.QuotaModeStrict}))
+		})
+	})
+
+	Context("when strict mode is requested together with an object limit", func() {
+		It("keeps the existing size limit and applies the object limit", func() {
+			existing := &nb.QuotaConfig{
+				Size: &nb.SizeQuotaConfig{Value: 5, Unit: "G"},
+			}
+			mergedQuota, err := mergeQuotaForUpdate(existing, "b", "", "4", nb.QuotaModeStrict)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(mergedQuota.Size).To(Equal(&nb.SizeQuotaConfig{Value: 5, Unit: "G"}))
+			Expect(mergedQuota.Quantity).To(Equal(&nb.QuantityQuotaConfig{Value: 4}))
 		})
 	})
 
@@ -193,7 +218,7 @@ var _ = Describe("mergeQuotaForUpdate", func() {
 				Size:     &nb.SizeQuotaConfig{Value: 5, Unit: "G"},
 				Quantity: &nb.QuantityQuotaConfig{Value: 2},
 			}
-			mergedQuota, err := mergeQuotaForUpdate(existing, "b", "0", "")
+			mergedQuota, err := mergeQuotaForUpdate(existing, "b", "0", "", "")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(mergedQuota.Size).To(BeNil())
 			Expect(mergedQuota.Quantity).NotTo(BeNil())
