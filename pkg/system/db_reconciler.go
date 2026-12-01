@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -22,7 +21,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -104,269 +102,6 @@ func (r *Reconciler) ReconcileCNPGCluster() error {
 	}
 
 	return nil
-}
-
-// cleanupStandaloneDB removes the StatefulSet DB once CNPG is ready and DB clients have switched to it.
-// PVCs are retained; StatefulSet DB creation remains supported until it is removed separately.
-func (r *Reconciler) cleanupStandaloneDB() error {
-	r.waitingForDBClientsToUseCNPG = false
-	r.waitingForDBPVCsToBeRetained = false
-	if !r.shouldReconcileCNPGCluster() || r.CNPGCluster == nil || !isClusterReady(r.CNPGCluster) || !r.CNPGCluster.DeletionTimestamp.IsZero() {
-		return nil
-	}
-
-	sts := &appsv1.StatefulSet{}
-	standaloneDBNamespacedName := client.ObjectKey{Namespace: r.NooBaa.Namespace, Name: r.NooBaaPostgresDB.Name}
-	if err := r.Client.Get(r.Ctx, standaloneDBNamespacedName, sts); err != nil {
-		return client.IgnoreNotFound(err)
-	}
-	if !metav1.IsControlledBy(sts, r.NooBaa) || !sts.DeletionTimestamp.IsZero() {
-		return nil
-	}
-
-	dbClientsReadyForCleanup, err := r.areDBClientsReadyForCleanup()
-	if err != nil {
-		return err
-	}
-	if !dbClientsReadyForCleanup {
-		r.waitingForDBClientsToUseCNPG = true
-		r.Logger.Infof("keeping StatefulSet DB %s: waiting for DB clients to switch to CNPG", standaloneDBNamespacedName)
-		return nil
-	}
-
-	// Skip cleanup if deleting the StatefulSet would also delete its PVCs.
-	// Continue normal reconciliation so this policy does not block the system.
-	if policy := sts.Spec.PersistentVolumeClaimRetentionPolicy; policy != nil && policy.WhenDeleted == appsv1.DeletePersistentVolumeClaimRetentionPolicyType {
-		r.Logger.Warnf("skipping StatefulSet DB cleanup for %s: PVC retention policy whenDeleted is Delete; keeping the StatefulSet and its PVCs", standaloneDBNamespacedName)
-		return nil
-	}
-
-	// The StatefulSet controller may make the StatefulSet or a DB pod an owner of a PVC
-	// after our checks. Deleting that owner could then cause Kubernetes to delete the PVC.
-	// Add the NooBaa CR as another owner: Kubernetes keeps the PVC while that CR exists.
-	// Leave this reference after cleanup; deleting the NooBaa CR can delete the PVCs.
-	dbPVCsProtected, err := r.ensureDBPVCsOwnedByNooBaa(sts)
-	if err != nil {
-		return err
-	}
-	if !dbPVCsProtected {
-		r.waitingForDBPVCsToBeRetained = true
-		return nil
-	}
-
-	r.Logger.Infof("removing StatefulSet DB %s", standaloneDBNamespacedName)
-	// Kubernetes only checks the UID and resource version on deletion when we pass
-	// these preconditions. They prevent deleting a replacement StatefulSet or one
-	// changed after our checks, such as changing its PVC retention policy to Delete.
-	err = r.Client.Delete(r.Ctx, sts,
-		client.Preconditions{UID: &sts.UID, ResourceVersion: &sts.ResourceVersion})
-	return client.IgnoreNotFound(err)
-}
-
-// ensureDBPVCsOwnedByNooBaa protects existing DB PVCs and checks that any new claims
-// created by the StatefulSet controller will inherit the same NooBaa owner.
-func (r *Reconciler) ensureDBPVCsOwnedByNooBaa(sts *appsv1.StatefulSet) (bool, error) {
-	// Read directly from Kubernetes to avoid checking outdated owner references.
-	klient := util.KubeClient()
-	nb := &nbv1.NooBaa{
-		ObjectMeta: metav1.ObjectMeta{Name: r.NooBaa.Name, Namespace: r.NooBaa.Namespace},
-	}
-	if _, _, err := util.KubeGet(nb); err != nil {
-		return false, err
-	}
-	if nb.UID == "" || nb.UID != r.NooBaa.UID || !nb.DeletionTimestamp.IsZero() {
-		r.Logger.Warnf("keeping StatefulSet DB %s/%s: its NooBaa owner is being deleted or was replaced", sts.Namespace, sts.Name)
-		return false, nil
-	}
-	// New PVCs inherit their owners from these templates.
-	// Require the NooBaa owner so PVCs created during cleanup are protected too.
-	for i := range sts.Spec.VolumeClaimTemplates {
-		template := &sts.Spec.VolumeClaimTemplates[i]
-		if !util.HasNooBaaOwnerReference(template, nb) {
-			r.Logger.Warnf("keeping StatefulSet DB %s/%s: PVC template %s could create claims without the live NooBaa owner", sts.Namespace, sts.Name, template.Name)
-			return false, nil
-		}
-	}
-
-	pvcMetadataList := &metav1.PartialObjectMetadataList{}
-	pvcMetadataList.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("PersistentVolumeClaimList"))
-	if err := klient.List(r.Ctx, pvcMetadataList, client.InNamespace(sts.Namespace)); err != nil {
-		return false, err
-	}
-	for _, pvcMetadata := range pvcMetadataList.Items {
-		if !isStatefulSetDBPVC(&pvcMetadata, sts) {
-			continue
-		}
-		protected, err := r.ensureDBPVCOwner(&pvcMetadata, nb)
-		if err != nil || !protected {
-			return false, err
-		}
-	}
-	return true, nil
-}
-
-// isStatefulSetDBPVC identifies PVCs created for, mounted by, or owned by the StatefulSet DB.
-// It also includes PVCs left over from previous DB pods.
-func isStatefulSetDBPVC(pvc *metav1.PartialObjectMetadata, sts *appsv1.StatefulSet) bool {
-	// Include ownerless claims and old pod indexes, not only current replicas.
-	for _, template := range sts.Spec.VolumeClaimTemplates {
-		pvcIndex, matches := strings.CutPrefix(pvc.Name, template.Name+"-"+sts.Name+"-")
-		if matches {
-			if _, err := strconv.ParseUint(pvcIndex, 10, 32); err == nil {
-				return true
-			}
-		}
-	}
-	for _, volume := range sts.Spec.Template.Spec.Volumes {
-		if volume.PersistentVolumeClaim != nil && volume.PersistentVolumeClaim.ClaimName == pvc.Name {
-			return true
-		}
-	}
-	for _, owner := range pvc.OwnerReferences {
-		if owner.UID == sts.UID {
-			return true
-		}
-		if owner.Kind != "Pod" || owner.APIVersion != "v1" {
-			continue
-		}
-		// StatefulSet pod names are <StatefulSet name>-<index>, such as noobaa-db-pg-0.
-		podIndex, matches := strings.CutPrefix(owner.Name, sts.Name+"-")
-		if matches {
-			if _, err := strconv.ParseUint(podIndex, 10, 32); err == nil {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// ensureDBPVCOwner adds the NooBaa CR as a PVC owner without changing existing owners.
-// It retries conflicting updates and returns false if the PVC is being deleted or was replaced.
-func (r *Reconciler) ensureDBPVCOwner(pvcMetadata *metav1.PartialObjectMetadata, noobaa *nbv1.NooBaa) (bool, error) {
-	klient := util.KubeClient()
-	hasNooBaaOwner := false
-	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		pvc := &metav1.PartialObjectMetadata{}
-		pvc.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("PersistentVolumeClaim"))
-		if err := klient.Get(r.Ctx, client.ObjectKeyFromObject(pvcMetadata), pvc); err != nil {
-			return err
-		}
-		if pvc.UID != pvcMetadata.UID || !pvc.DeletionTimestamp.IsZero() {
-			r.Logger.Warnf("keeping StatefulSet DB: PVC %s/%s is being deleted or was replaced", pvc.Namespace, pvc.Name)
-			return nil
-		}
-		if util.HasNooBaaOwnerReference(pvc, noobaa) {
-			hasNooBaaOwner = true
-			return nil
-		}
-		pvcBeforeOwnerUpdate := pvc.DeepCopy()
-		// Add a non-controller owner without changing existing controller ownership.
-		pvc.OwnerReferences = append(pvc.OwnerReferences, metav1.OwnerReference{
-			APIVersion: nbv1.SchemeGroupVersion.String(), Kind: "NooBaa", Name: noobaa.Name, UID: noobaa.UID,
-		})
-		// Re-read concurrent owner changes on conflict instead of overwriting them.
-		if err := klient.Patch(r.Ctx, pvc, client.MergeFromWithOptions(pvcBeforeOwnerUpdate, client.MergeFromWithOptimisticLock{})); err != nil {
-			return err
-		}
-		hasNooBaaOwner = util.HasNooBaaOwnerReference(pvc, noobaa)
-		return nil
-	})
-	return hasNooBaaOwner, err
-}
-
-// areDBClientsReadyForCleanup checks that core and BG pods are configured to use CNPG
-// and at least one core pod is Running and Ready.
-// Check the pods themselves because existing pods may still have the old DB settings.
-func (r *Reconciler) areDBClientsReadyForCleanup() (bool, error) {
-	pods := &corev1.PodList{}
-	// Custom core labels can omit app=noobaa; component labels are always restored.
-	for _, componentLabel := range []string{"noobaa-core", "noobaa-bg-workers", "noobaa-bg-executors"} {
-		componentPods := &corev1.PodList{}
-		if err := r.Client.List(r.Ctx, componentPods, client.InNamespace(r.NooBaa.Namespace), client.MatchingLabels{componentLabel: r.NooBaa.Name}); err != nil {
-			return false, err
-		}
-		pods.Items = append(pods.Items, componentPods.Items...)
-	}
-
-	// Records whether we found at least one core pod that Kubernetes reports as Running and Ready.
-	hasReadyCorePod := false
-
-	for i := range pods.Items {
-		pod := &pods.Items[i]
-		containerName := ""
-		switch {
-		case pod.Labels["noobaa-core"] == r.NooBaa.Name:
-			containerName = "core"
-		case pod.Labels["noobaa-bg-workers"] == r.NooBaa.Name:
-			containerName = "bg-workers"
-		case pod.Labels["noobaa-bg-executors"] == r.NooBaa.Name:
-			containerName = "bg-executors"
-		default:
-			continue
-		}
-		// Finished pods no longer connect to the DB, so they do not block cleanup.
-		if pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
-			continue
-		}
-		// A terminating pod may still have open connections to the StatefulSet DB.
-		if !pod.DeletionTimestamp.IsZero() {
-			return false, nil
-		}
-
-		dbClientContainerFound := false
-		for j := range pod.Spec.Containers {
-			container := &pod.Spec.Containers[j]
-			if container.Name != containerName {
-				continue
-			}
-			dbClientContainerFound = true
-			if !r.isDBContainerConfiguredForCNPG(container, &pod.Spec) {
-				return false, nil
-			}
-		}
-		if !dbClientContainerFound {
-			return false, nil
-		}
-		if containerName == "core" && pod.Status.Phase == corev1.PodRunning && isPodReady(pod) {
-			hasReadyCorePod = true
-		}
-	}
-	return hasReadyCorePod, nil
-}
-
-func (r *Reconciler) isDBContainerConfiguredForCNPG(container *corev1.Container, podSpec *corev1.PodSpec) bool {
-	// Direct connection settings take precedence over the mounted CNPG host.
-	// Require explicit empty values so EnvFrom cannot supply an old DB address.
-	for _, name := range []string{"POSTGRES_HOST", "POSTGRES_CONNECTION_STRING", "POSTGRES_CONNECTION_STRING_PATH"} {
-		env := util.GetEnvVariable(&container.Env, name)
-		if env == nil || env.Value != "" || env.ValueFrom != nil {
-			return false
-		}
-	}
-	hostPath := util.GetEnvVariable(&container.Env, "POSTGRES_HOST_PATH")
-	if hostPath == nil || hostPath.ValueFrom != nil || hostPath.Value != postgresSecretMountPath+"/host" {
-		return false
-	}
-	// Find the volume mounted at /etc/postgres-secret without a subpath.
-	secretVolumeName := ""
-	for _, mount := range container.VolumeMounts {
-		if mount.MountPath == postgresSecretMountPath && mount.SubPath == "" && mount.SubPathExpr == "" {
-			secretVolumeName = mount.Name
-			break
-		}
-	}
-	if secretVolumeName == "" {
-		return false
-	}
-
-	// Check that the volume mounts all CNPG app secret keys using their original names.
-	for _, volume := range podSpec.Volumes {
-		if volume.Name == secretVolumeName {
-			secret := volume.Secret
-			return secret != nil && secret.SecretName == r.getClusterSecretName() && len(secret.Items) == 0
-		}
-	}
-	return false
 }
 
 // reconcileCNPGImageCatalog creates or updates the CNPG image catalog, mapping a desired major version to a desired db image
@@ -1249,4 +984,202 @@ func (r *Reconciler) wasClusterSpecChanged(existingClusterSpec *cnpgv1.ClusterSp
 		!reflect.DeepEqual(existingClusterSpec.Certificates, r.CNPGCluster.Spec.Certificates) ||
 		existingClusterSpec.PriorityClassName != r.CNPGCluster.Spec.PriorityClassName ||
 		existingClusterSpec.FailoverDelay != r.CNPGCluster.Spec.FailoverDelay
+}
+
+// -----------------------------------------------------------------------------
+// StatefulSet DB cleanup helpers
+// -----------------------------------------------------------------------------
+
+// cleanupStandaloneDB removes the StatefulSet DB once CNPG is ready and DB clients have switched to it.
+// PVCs are retained; StatefulSet DB creation remains supported until it is removed separately.
+func (r *Reconciler) cleanupStandaloneDB() error {
+	r.waitingForDBClientsToUseCNPG = false
+	r.waitingForDBPVCsToBeRetained = false
+	if !r.shouldReconcileCNPGCluster() || r.CNPGCluster == nil || !isClusterReady(r.CNPGCluster) || !r.CNPGCluster.DeletionTimestamp.IsZero() {
+		return nil
+	}
+
+	sts := &appsv1.StatefulSet{}
+	standaloneDBNamespacedName := client.ObjectKey{Namespace: r.NooBaa.Namespace, Name: r.NooBaaPostgresDB.Name}
+	if err := r.Client.Get(r.Ctx, standaloneDBNamespacedName, sts); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if !metav1.IsControlledBy(sts, r.NooBaa) || !sts.DeletionTimestamp.IsZero() {
+		return nil
+	}
+
+	dbClientsReadyForCleanup, err := r.areDBClientsReadyForCleanup()
+	if err != nil {
+		return err
+	}
+	if !dbClientsReadyForCleanup {
+		r.waitingForDBClientsToUseCNPG = true
+		r.Logger.Infof("keeping StatefulSet DB %s: waiting for DB clients to switch to CNPG", standaloneDBNamespacedName)
+		return nil
+	}
+
+	// Skip cleanup if deleting the StatefulSet would also delete its PVCs.
+	// Continue normal reconciliation so this policy does not block the system.
+	if policy := sts.Spec.PersistentVolumeClaimRetentionPolicy; policy != nil && policy.WhenDeleted == appsv1.DeletePersistentVolumeClaimRetentionPolicyType {
+		r.Logger.Warnf("skipping StatefulSet DB cleanup for %s: PVC retention policy whenDeleted is Delete; keeping the StatefulSet and its PVCs", standaloneDBNamespacedName)
+		return nil
+	}
+
+	// The StatefulSet controller may make the StatefulSet or a DB pod an owner of a PVC
+	// after our checks. Deleting that owner could then cause Kubernetes to delete the PVC.
+	// Add the NooBaa CR as another owner: Kubernetes keeps the PVC while that CR exists.
+	// Leave this reference after cleanup; deleting the NooBaa CR can delete the PVCs.
+	dbPVCsProtected, err := r.ensureDBPVCsOwnedByNooBaa(sts)
+	if err != nil {
+		return err
+	}
+	if !dbPVCsProtected {
+		r.waitingForDBPVCsToBeRetained = true
+		return nil
+	}
+
+	r.Logger.Infof("removing StatefulSet DB %s", standaloneDBNamespacedName)
+	// Kubernetes only checks the UID and resource version on deletion when we pass
+	// these preconditions. They prevent deleting a replacement StatefulSet or one
+	// changed after our checks, such as changing its PVC retention policy to Delete.
+	err = r.Client.Delete(r.Ctx, sts,
+		client.Preconditions{UID: &sts.UID, ResourceVersion: &sts.ResourceVersion})
+	return client.IgnoreNotFound(err)
+}
+
+// ensureDBPVCsOwnedByNooBaa protects existing DB PVCs and checks that any new claims
+// created by the StatefulSet controller will inherit the same NooBaa owner.
+func (r *Reconciler) ensureDBPVCsOwnedByNooBaa(sts *appsv1.StatefulSet) (bool, error) {
+	// Read directly from Kubernetes to avoid checking outdated owner references.
+	klient := util.KubeClient()
+	nb := &nbv1.NooBaa{
+		ObjectMeta: metav1.ObjectMeta{Name: r.NooBaa.Name, Namespace: r.NooBaa.Namespace},
+	}
+	if _, _, err := util.KubeGet(nb); err != nil {
+		return false, err
+	}
+	if nb.UID == "" || nb.UID != r.NooBaa.UID || !nb.DeletionTimestamp.IsZero() {
+		r.Logger.Warnf("keeping StatefulSet DB %s/%s: its NooBaa owner is being deleted or was replaced", sts.Namespace, sts.Name)
+		return false, nil
+	}
+	// New PVCs inherit their owners from these templates.
+	// Require the NooBaa owner so PVCs created during cleanup are protected too.
+	for i := range sts.Spec.VolumeClaimTemplates {
+		template := &sts.Spec.VolumeClaimTemplates[i]
+		if !util.HasNooBaaOwnerReference(template, nb) {
+			r.Logger.Warnf("keeping StatefulSet DB %s/%s: PVC template %s could create claims without the live NooBaa owner", sts.Namespace, sts.Name, template.Name)
+			return false, nil
+		}
+	}
+
+	pvcMetadataList := &metav1.PartialObjectMetadataList{}
+	pvcMetadataList.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("PersistentVolumeClaimList"))
+	if err := klient.List(r.Ctx, pvcMetadataList, client.InNamespace(sts.Namespace)); err != nil {
+		return false, err
+	}
+	for _, pvcMetadata := range pvcMetadataList.Items {
+		if !util.IsStatefulSetPVC(&pvcMetadata, sts) {
+			continue
+		}
+		protected, err := util.EnsureNooBaaPVCOwner(r.Ctx, &pvcMetadata, nb)
+		if err != nil || !protected {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+// areDBClientsReadyForCleanup checks that core and BG pods are configured to use CNPG
+// and at least one core pod is Running and Ready.
+// Check the pods themselves because existing pods may still have the old DB settings.
+func (r *Reconciler) areDBClientsReadyForCleanup() (bool, error) {
+	pods := &corev1.PodList{}
+	// Custom core labels can omit app=noobaa; component labels are always restored.
+	for _, componentLabel := range []string{"noobaa-core", "noobaa-bg-workers", "noobaa-bg-executors"} {
+		componentPods := &corev1.PodList{}
+		if err := r.Client.List(r.Ctx, componentPods, client.InNamespace(r.NooBaa.Namespace), client.MatchingLabels{componentLabel: r.NooBaa.Name}); err != nil {
+			return false, err
+		}
+		pods.Items = append(pods.Items, componentPods.Items...)
+	}
+
+	// Records whether we found at least one core pod that Kubernetes reports as Running and Ready.
+	hasReadyCorePod := false
+
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		containerName := ""
+		switch {
+		case pod.Labels["noobaa-core"] == r.NooBaa.Name:
+			containerName = "core"
+		case pod.Labels["noobaa-bg-workers"] == r.NooBaa.Name:
+			containerName = "bg-workers"
+		case pod.Labels["noobaa-bg-executors"] == r.NooBaa.Name:
+			containerName = "bg-executors"
+		default:
+			continue
+		}
+		// Finished pods no longer connect to the DB, so they do not block cleanup.
+		if pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+			continue
+		}
+		// A terminating pod may still have open connections to the StatefulSet DB.
+		if !pod.DeletionTimestamp.IsZero() {
+			return false, nil
+		}
+
+		dbClientContainerFound := false
+		for j := range pod.Spec.Containers {
+			container := &pod.Spec.Containers[j]
+			if container.Name != containerName {
+				continue
+			}
+			dbClientContainerFound = true
+			if !r.isDBContainerConfiguredForCNPG(container, &pod.Spec) {
+				return false, nil
+			}
+		}
+		if !dbClientContainerFound {
+			return false, nil
+		}
+		if containerName == "core" && pod.Status.Phase == corev1.PodRunning && isPodReady(pod) {
+			hasReadyCorePod = true
+		}
+	}
+	return hasReadyCorePod, nil
+}
+
+func (r *Reconciler) isDBContainerConfiguredForCNPG(container *corev1.Container, podSpec *corev1.PodSpec) bool {
+	// Direct connection settings take precedence over the mounted CNPG host.
+	// Require explicit empty values so EnvFrom cannot supply an old DB address.
+	for _, name := range []string{"POSTGRES_HOST", "POSTGRES_CONNECTION_STRING", "POSTGRES_CONNECTION_STRING_PATH"} {
+		env := util.GetEnvVariable(&container.Env, name)
+		if env == nil || env.Value != "" || env.ValueFrom != nil {
+			return false
+		}
+	}
+	hostPath := util.GetEnvVariable(&container.Env, "POSTGRES_HOST_PATH")
+	if hostPath == nil || hostPath.ValueFrom != nil || hostPath.Value != postgresSecretMountPath+"/host" {
+		return false
+	}
+	// Find the volume mounted at /etc/postgres-secret without a subpath.
+	secretVolumeName := ""
+	for _, mount := range container.VolumeMounts {
+		if mount.MountPath == postgresSecretMountPath && mount.SubPath == "" && mount.SubPathExpr == "" {
+			secretVolumeName = mount.Name
+			break
+		}
+	}
+	if secretVolumeName == "" {
+		return false
+	}
+
+	// Check that the volume mounts all CNPG app secret keys using their original names.
+	for _, volume := range podSpec.Volumes {
+		if volume.Name == secretVolumeName {
+			secret := volume.Secret
+			return secret != nil && secret.SecretName == r.getClusterSecretName() && len(secret.Items) == 0
+		}
+	}
+	return false
 }
