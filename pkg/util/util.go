@@ -3065,3 +3065,13 @@ func secretDataString(secret *corev1.Secret, key string) string {
 	}
 	return ""
 }
+
+// ValidateNoobaaDBConfiguration requires a database for main-cluster systems.
+func ValidateNoobaaDBConfiguration(nb nbv1.NooBaa) error {
+	if nb.Spec.JoinSecret == nil && nb.Spec.DBSpec == nil && nb.Spec.ExternalPgSecret == nil {
+		return ValidationError{
+			Msg: "Database configuration is required: set spec.dbSpec for CNPG or spec.externalPgSecret for external PostgreSQL. Standalone PostgreSQL is no longer supported.",
+		}
+	}
+	return nil
+}

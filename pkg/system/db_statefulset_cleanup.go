@@ -40,7 +40,7 @@ func (r *Reconciler) cleanupStandaloneDB() {
 // scaled down, CNPG is healthy, and NooBaa components are configured to use CNPG.
 func (r *Reconciler) removeStandaloneDB() error {
 	sts := &appsv1.StatefulSet{}
-	key := client.ObjectKey{Namespace: r.NooBaa.Namespace, Name: r.NooBaaPostgresDB.Name}
+	key := client.ObjectKey{Namespace: r.NooBaa.Namespace, Name: r.NooBaa.Name + "-db-pg"}
 	if err := r.Client.Get(r.Ctx, key, sts); err != nil {
 		if errors.IsNotFound(err) {
 			return nil
@@ -181,7 +181,7 @@ func (r *Reconciler) reportStandaloneDBCleanupSkipped(cleanupErr error) error {
 		return nil
 	}
 	sts := &appsv1.StatefulSet{}
-	key := client.ObjectKey{Namespace: r.NooBaa.Namespace, Name: r.NooBaaPostgresDB.Name}
+	key := client.ObjectKey{Namespace: r.NooBaa.Namespace, Name: r.NooBaa.Name + "-db-pg"}
 	if err := r.Client.Get(r.Ctx, key, sts); err != nil {
 		r.Logger.Warnf("cannot read standalone DB StatefulSet %s: %v", key, err)
 		return err

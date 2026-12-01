@@ -5,9 +5,13 @@ import (
 
 	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	nbv1 "github.com/noobaa/noobaa-operator/v5/pkg/apis/noobaa/v1alpha1"
+	"github.com/noobaa/noobaa-operator/v5/pkg/bundle"
+	"github.com/noobaa/noobaa-operator/v5/pkg/options"
+	"github.com/noobaa/noobaa-operator/v5/pkg/util"
 	"github.com/sirupsen/logrus"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func TestFormatBytesKB(t *testing.T) {
@@ -706,4 +710,52 @@ func TestSetDesiredBackupConf(t *testing.T) {
 			t.Errorf("setDesiredBackupConf() error = nil, want an error")
 		}
 	})
+}
+
+func TestCheckSystemCRDatabaseConfiguration(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		spec          nbv1.NooBaaSpec
+		expectedError bool
+	}{
+		{"missing database", nbv1.NooBaaSpec{}, true},
+		{"CNPG", nbv1.NooBaaSpec{DBSpec: &nbv1.NooBaaDBSpec{}}, false},
+		{"external PostgreSQL", nbv1.NooBaaSpec{ExternalPgSecret: &corev1.SecretReference{Name: "external-db"}}, false},
+		{"joining cluster", nbv1.NooBaaSpec{JoinSecret: &corev1.SecretReference{Name: "join-secret"}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mockImage := "mock-noobaa-core:test"
+			sys := &nbv1.NooBaa{
+				ObjectMeta: metav1.ObjectMeta{Name: options.SystemName, Namespace: "test"},
+				Spec:       tc.spec,
+			}
+			sys.Spec.Image = &mockImage
+			r := &Reconciler{NooBaa: sys, Logger: logrus.NewEntry(logrus.New())}
+			err := r.CheckSystemCR()
+			if tc.expectedError {
+				persistent, ok := err.(*util.PersistentError)
+				if !ok || persistent.Reason != "InvalidDBConfiguration" || persistent.Message != "Database configuration is required: set spec.dbSpec for CNPG or spec.externalPgSecret for external PostgreSQL. Standalone PostgreSQL is no longer supported." {
+					t.Fatalf("expected persistent database validation error, got %v", err)
+				}
+				// Verify that phase 1 rejects a CR with no database configuration.
+				if err := r.ReconcilePhaseVerifying(); !util.IsPersistentError(err) {
+					t.Fatalf("phase 1 must reject missing database configuration, got %v", err)
+				}
+			} else {
+				if err != nil {
+					t.Fatalf("valid database configuration rejected: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestBundledNooBaaExampleDatabaseConfiguration(t *testing.T) {
+	noobaa := util.KubeObject(bundle.File_deploy_crds_noobaa_io_v1alpha1_noobaa_cr_yaml).(*nbv1.NooBaa)
+	if noobaa.Spec.DBSpec == nil {
+		t.Fatal("the bundled NooBaa example must configure CNPG for direct consumers such as OLM")
+	}
+	if err := util.ValidateNoobaaDBConfiguration(*noobaa); err != nil {
+		t.Fatalf("the bundled NooBaa example fails database validation: %v", err)
+	}
 }

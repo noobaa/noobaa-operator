@@ -1,8 +1,12 @@
 package admissionunittests
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
+	"testing"
 
+	"github.com/noobaa/noobaa-operator/v5/pkg/admission"
 	nbv1 "github.com/noobaa/noobaa-operator/v5/pkg/apis/noobaa/v1alpha1"
 	"github.com/noobaa/noobaa-operator/v5/pkg/bundle"
 	"github.com/noobaa/noobaa-operator/v5/pkg/nb"
@@ -10,8 +14,11 @@ import (
 	"github.com/noobaa/noobaa-operator/v5/pkg/validations"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	admissionv1 "k8s.io/api/admission/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
 func Pointerify(number int) *int {
@@ -1248,3 +1255,68 @@ var _ = Describe("Noobaa admission unit tests", func() {
 		})
 	})
 })
+
+func TestNoobaaDatabaseAdmission(t *testing.T) {
+	cnpgSpec := nbv1.NooBaaSpec{DBSpec: &nbv1.NooBaaDBSpec{}}
+	external := nbv1.NooBaaSpec{ExternalPgSecret: &corev1.SecretReference{Name: "external-db"}}
+	joining := nbv1.NooBaaSpec{JoinSecret: &corev1.SecretReference{Name: "join-secret"}}
+	for _, tc := range []struct {
+		name            string
+		operation       admissionv1.Operation
+		oldSpec         nbv1.NooBaaSpec
+		spec            nbv1.NooBaaSpec
+		expectedAllowed bool
+		removeFinalizer bool
+	}{
+		{"create without database", admissionv1.Create, nbv1.NooBaaSpec{}, nbv1.NooBaaSpec{}, false, false},
+		{"create CNPG", admissionv1.Create, nbv1.NooBaaSpec{}, cnpgSpec, true, false},
+		{"create external PostgreSQL", admissionv1.Create, nbv1.NooBaaSpec{}, external, true, false},
+		{"create joining cluster", admissionv1.Create, nbv1.NooBaaSpec{}, joining, true, false},
+		{"remove dbSpec", admissionv1.Update, cnpgSpec, nbv1.NooBaaSpec{}, false, false},
+		{"remove external database", admissionv1.Update, external, nbv1.NooBaaSpec{}, false, false},
+		{"remove join configuration", admissionv1.Update, joining, nbv1.NooBaaSpec{}, false, false},
+		{"switch to external database", admissionv1.Update, cnpgSpec, external, true, false},
+		{"switch to CNPG", admissionv1.Update, external, cnpgSpec, true, false},
+		{"add dbSpec to existing CR", admissionv1.Update, nbv1.NooBaaSpec{}, cnpgSpec, true, false},
+		{"allow finalizer removal from CR without database configuration", admissionv1.Update, nbv1.NooBaaSpec{}, nbv1.NooBaaSpec{}, true, true},
+		{"allow deletion of CR without database configuration", admissionv1.Update, nbv1.NooBaaSpec{}, nbv1.NooBaaSpec{
+			CleanupPolicy: nbv1.CleanupPolicySpec{AllowNoobaaDeletion: true},
+		}, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Admission requests carry CRs as raw JSON; encode the test CR to match that input.
+			encodeNoobaaCR := func(spec nbv1.NooBaaSpec, finalizers []string) runtime.RawExtension {
+				t.Helper()
+				data, err := json.Marshal(nbv1.NooBaa{
+					ObjectMeta: metav1.ObjectMeta{Name: "noobaa", Namespace: "test", Finalizers: finalizers},
+					Spec:       spec,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return runtime.RawExtension{Raw: data}
+			}
+			oldFinalizers := []string{"noobaa.io/graceful_finalizer"}
+			newFinalizers := oldFinalizers
+			if tc.removeFinalizer {
+				newFinalizers = nil
+			}
+			request := &admissionv1.AdmissionRequest{
+				Operation: tc.operation,
+				Namespace: "test",
+				Object:    encodeNoobaaCR(tc.spec, newFinalizers),
+			}
+			if tc.operation == admissionv1.Update {
+				request.OldObject = encodeNoobaaCR(tc.oldSpec, oldFinalizers)
+			}
+			validator := admission.NewNoobaaValidator(admissionv1.AdmissionReview{Request: request})
+			response := validator.ValidateNoobaa().Response
+			if response.Allowed != tc.expectedAllowed {
+				t.Fatalf("allowed = %v, want %v: %+v", response.Allowed, tc.expectedAllowed, response.Result)
+			}
+			if !tc.expectedAllowed && (response.Result == nil || !strings.Contains(response.Result.Message, "Database configuration is required: set spec.dbSpec for CNPG or spec.externalPgSecret for external PostgreSQL.")) {
+				t.Fatalf("expected a database configuration error, got %+v", response.Result)
+			}
+		})
+	}
+}

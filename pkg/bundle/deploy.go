@@ -4355,13 +4355,14 @@ metadata:
 spec:
 `
 
-const Sha256_deploy_crds_noobaa_io_v1alpha1_noobaa_cr_yaml = "498c2013757409432cfd98b21a5934bccf506f1af1b885241db327024aa450fd"
+const Sha256_deploy_crds_noobaa_io_v1alpha1_noobaa_cr_yaml = "df759172253b68a430675691b5e9973f4c9e182d2aced9c07cfc3c7944161795"
 
 const File_deploy_crds_noobaa_io_v1alpha1_noobaa_cr_yaml = `apiVersion: noobaa.io/v1alpha1
 kind: NooBaa
 metadata:
   name: noobaa
-spec: {}
+spec:
+  dbSpec: {}
 `
 
 const Sha256_deploy_crds_noobaa_io_v1alpha1_noobaaaccount_cr_yaml = "69085515e8d16eaa9f320a32f2881cbd93d232bfbb072eef8692896a86f7b6dd"
