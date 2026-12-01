@@ -199,8 +199,13 @@ func (r *Reconciler) areDBPVCsRetained(sts *appsv1.StatefulSet) (bool, error) {
 // Check the pods themselves because existing pods may still have the old DB settings.
 func (r *Reconciler) areDBClientsReadyForCleanup() (bool, error) {
 	pods := &corev1.PodList{}
-	if err := r.Client.List(r.Ctx, pods, client.InNamespace(r.NooBaa.Namespace), client.MatchingLabels{"app": "noobaa"}); err != nil {
-		return false, err
+	// Custom core labels can omit app=noobaa; component labels are always restored.
+	for _, componentLabel := range []string{"noobaa-core", "noobaa-bg-workers", "noobaa-bg-executors"} {
+		componentPods := &corev1.PodList{}
+		if err := r.Client.List(r.Ctx, componentPods, client.InNamespace(r.NooBaa.Namespace), client.MatchingLabels{componentLabel: r.NooBaa.Name}); err != nil {
+			return false, err
+		}
+		pods.Items = append(pods.Items, componentPods.Items...)
 	}
 
 	// Records whether we found at least one core pod that Kubernetes reports as Running and Ready.
