@@ -73,7 +73,7 @@ type Reconciler struct {
 	ApplyCAsToPods           string // the path that will be applied to the core and endpoint pods in NODE_EXTRA_CA_CERTS
 
 	waitingForDBClientsToUseCNPG bool // retry cleanup while core or BG pods are still switching to CNPG; continue normal reconciliation
-	waitingForDBPVCsToBeRetained bool // wait for PVC owner references to be removed before deleting the StatefulSet DB
+	waitingForDBPVCsToBeRetained bool // wait for all DB PVCs to have the NooBaa CR as an owner
 
 	NooBaa                    *nbv1.NooBaa
 	ServiceAccount            *corev1.ServiceAccount

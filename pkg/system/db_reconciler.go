@@ -22,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -140,13 +141,15 @@ func (r *Reconciler) cleanupStandaloneDB() error {
 		return nil
 	}
 
-	// Changing the policy to Retain does not immediately remove PVC owner references.
-	// Check current API state before deleting the StatefulSet or its pods.
-	pvcsRetained, err := r.areDBPVCsRetained(sts)
+	// The StatefulSet controller may make the StatefulSet or a DB pod an owner of a PVC
+	// after our checks. Deleting that owner could then cause Kubernetes to delete the PVC.
+	// Add the NooBaa CR as another owner: Kubernetes keeps the PVC while that CR exists.
+	// Leave this reference after cleanup; deleting the NooBaa CR can delete the PVCs.
+	dbPVCsProtected, err := r.ensureDBPVCsOwnedByNooBaa(sts)
 	if err != nil {
 		return err
 	}
-	if !pvcsRetained {
+	if !dbPVCsProtected {
 		r.waitingForDBPVCsToBeRetained = true
 		return nil
 	}
@@ -160,38 +163,115 @@ func (r *Reconciler) cleanupStandaloneDB() error {
 	return client.IgnoreNotFound(err)
 }
 
-// areDBPVCsRetained checks that no PVC still references the StatefulSet DB or its pods as an owner.
-func (r *Reconciler) areDBPVCsRetained(sts *appsv1.StatefulSet) (bool, error) {
-	pvcMetadataList := &metav1.PartialObjectMetadataList{}
-	pvcMetadataList.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("PersistentVolumeClaimList"))
+// ensureDBPVCsOwnedByNooBaa protects existing DB PVCs and checks that any new claims
+// created by the StatefulSet controller will inherit the same NooBaa owner.
+func (r *Reconciler) ensureDBPVCsOwnedByNooBaa(sts *appsv1.StatefulSet) (bool, error) {
 	// Read directly from Kubernetes to avoid checking outdated owner references.
 	klient := util.KubeClient()
+	nb := &nbv1.NooBaa{
+		ObjectMeta: metav1.ObjectMeta{Name: r.NooBaa.Name, Namespace: r.NooBaa.Namespace},
+	}
+	if _, _, err := util.KubeGet(nb); err != nil {
+		return false, err
+	}
+	if nb.UID == "" || nb.UID != r.NooBaa.UID || !nb.DeletionTimestamp.IsZero() {
+		r.Logger.Warnf("keeping StatefulSet DB %s/%s: its NooBaa owner is being deleted or was replaced", sts.Namespace, sts.Name)
+		return false, nil
+	}
+	// New PVCs inherit their owners from these templates.
+	// Require the NooBaa owner so PVCs created during cleanup are protected too.
+	for i := range sts.Spec.VolumeClaimTemplates {
+		template := &sts.Spec.VolumeClaimTemplates[i]
+		if !util.HasNooBaaOwnerReference(template, nb) {
+			r.Logger.Warnf("keeping StatefulSet DB %s/%s: PVC template %s could create claims without the live NooBaa owner", sts.Namespace, sts.Name, template.Name)
+			return false, nil
+		}
+	}
+
+	pvcMetadataList := &metav1.PartialObjectMetadataList{}
+	pvcMetadataList.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("PersistentVolumeClaimList"))
 	if err := klient.List(r.Ctx, pvcMetadataList, client.InNamespace(sts.Namespace)); err != nil {
 		return false, err
 	}
 	for _, pvcMetadata := range pvcMetadataList.Items {
-		for _, owner := range pvcMetadata.OwnerReferences {
-			if owner.UID == sts.UID {
-				r.Logger.Infof("keeping StatefulSet DB %s/%s: PVC %s still references it as an owner", sts.Namespace, sts.Name, pvcMetadata.Name)
-				return false, nil
-			}
-			// A PVC can also be owned by a DB pod. Deleting that pod could delete
-			// the PVC, so check references to current and previous DB pods.
-			if owner.Kind != "Pod" || owner.APIVersion != "v1" {
-				continue
-			}
-			// StatefulSet pod names are <StatefulSet name>-<index>, such as noobaa-db-pg-0.
-			podIndex, matches := strings.CutPrefix(owner.Name, sts.Name+"-")
-			if !matches {
-				continue
-			}
-			if _, err := strconv.ParseUint(podIndex, 10, 32); err == nil {
-				r.Logger.Infof("keeping StatefulSet DB %s/%s: PVC %s still references DB pod %s as an owner", sts.Namespace, sts.Name, pvcMetadata.Name, owner.Name)
-				return false, nil
-			}
+		if !isStatefulSetDBPVC(&pvcMetadata, sts) {
+			continue
+		}
+		protected, err := r.ensureDBPVCOwner(&pvcMetadata, nb)
+		if err != nil || !protected {
+			return false, err
 		}
 	}
 	return true, nil
+}
+
+// isStatefulSetDBPVC identifies PVCs created for, mounted by, or owned by the StatefulSet DB.
+// It also includes PVCs left over from previous DB pods.
+func isStatefulSetDBPVC(pvc *metav1.PartialObjectMetadata, sts *appsv1.StatefulSet) bool {
+	// Include ownerless claims and old pod indexes, not only current replicas.
+	for _, template := range sts.Spec.VolumeClaimTemplates {
+		pvcIndex, matches := strings.CutPrefix(pvc.Name, template.Name+"-"+sts.Name+"-")
+		if matches {
+			if _, err := strconv.ParseUint(pvcIndex, 10, 32); err == nil {
+				return true
+			}
+		}
+	}
+	for _, volume := range sts.Spec.Template.Spec.Volumes {
+		if volume.PersistentVolumeClaim != nil && volume.PersistentVolumeClaim.ClaimName == pvc.Name {
+			return true
+		}
+	}
+	for _, owner := range pvc.OwnerReferences {
+		if owner.UID == sts.UID {
+			return true
+		}
+		if owner.Kind != "Pod" || owner.APIVersion != "v1" {
+			continue
+		}
+		// StatefulSet pod names are <StatefulSet name>-<index>, such as noobaa-db-pg-0.
+		podIndex, matches := strings.CutPrefix(owner.Name, sts.Name+"-")
+		if matches {
+			if _, err := strconv.ParseUint(podIndex, 10, 32); err == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ensureDBPVCOwner adds the NooBaa CR as a PVC owner without changing existing owners.
+// It retries conflicting updates and returns false if the PVC is being deleted or was replaced.
+func (r *Reconciler) ensureDBPVCOwner(pvcMetadata *metav1.PartialObjectMetadata, noobaa *nbv1.NooBaa) (bool, error) {
+	klient := util.KubeClient()
+	hasNooBaaOwner := false
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		pvc := &metav1.PartialObjectMetadata{}
+		pvc.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("PersistentVolumeClaim"))
+		if err := klient.Get(r.Ctx, client.ObjectKeyFromObject(pvcMetadata), pvc); err != nil {
+			return err
+		}
+		if pvc.UID != pvcMetadata.UID || !pvc.DeletionTimestamp.IsZero() {
+			r.Logger.Warnf("keeping StatefulSet DB: PVC %s/%s is being deleted or was replaced", pvc.Namespace, pvc.Name)
+			return nil
+		}
+		if util.HasNooBaaOwnerReference(pvc, noobaa) {
+			hasNooBaaOwner = true
+			return nil
+		}
+		pvcBeforeOwnerUpdate := pvc.DeepCopy()
+		// Add a non-controller owner without changing existing controller ownership.
+		pvc.OwnerReferences = append(pvc.OwnerReferences, metav1.OwnerReference{
+			APIVersion: nbv1.SchemeGroupVersion.String(), Kind: "NooBaa", Name: noobaa.Name, UID: noobaa.UID,
+		})
+		// Re-read concurrent owner changes on conflict instead of overwriting them.
+		if err := klient.Patch(r.Ctx, pvc, client.MergeFromWithOptions(pvcBeforeOwnerUpdate, client.MergeFromWithOptimisticLock{})); err != nil {
+			return err
+		}
+		hasNooBaaOwner = util.HasNooBaaOwnerReference(pvc, noobaa)
+		return nil
+	})
+	return hasNooBaaOwner, err
 }
 
 // areDBClientsReadyForCleanup checks that core and BG pods are configured to use CNPG

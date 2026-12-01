@@ -2906,6 +2906,17 @@ func IsOwnedByNoobaa(ownerReferences []metav1.OwnerReference) bool {
 	return false
 }
 
+// HasNooBaaOwnerReference checks whether object has the specified NooBaa CR as an owner.
+// Match the UID as well as the name, kind, and API version so a recreated CR does not match.
+func HasNooBaaOwnerReference(object metav1.Object, noobaa *nbv1.NooBaa) bool {
+	for _, owner := range object.GetOwnerReferences() {
+		if owner.UID == noobaa.UID && owner.Name == noobaa.Name && owner.Kind == "NooBaa" && owner.APIVersion == nbv1.SchemeGroupVersion.String() {
+			return true
+		}
+	}
+	return false
+}
+
 // PrettyPrint the string array in multiple lines, if length greater than 1
 func PrettyPrint(key string, strArray []string) {
 	if len(strArray) > 1 {
