@@ -77,7 +77,6 @@ Use --disable-core-ha to install with a single core pod.`,
 	cmd.Flags().String("core-resources", "", "Core resources JSON")
 	cmd.Flags().String("db-resources", "", "DB resources JSON")
 	cmd.Flags().String("endpoint-resources", "", "Endpoint resources JSON")
-	cmd.Flags().Bool("use-standalone-db", false, "Create NooBaa system with standalone DB (Legacy)")
 	cmd.Flags().Bool("use-obc-cleanup-policy", false, "Create NooBaa system with obc cleanup policy")
 	cmd.Flags().Bool("disable-core-ha", false, "Disable noobaa-core HA (single core pod). Default is HA enabled (2 pods with lease leader election)")
 	return cmd
@@ -364,9 +363,7 @@ func RunCreate(cmd *cobra.Command, args []string) {
 	dbResourcesJSON, _ := cmd.Flags().GetString("db-resources")
 	endpointResourcesJSON, _ := cmd.Flags().GetString("endpoint-resources")
 	useOBCCleanupPolicy, _ := cmd.Flags().GetBool("use-obc-cleanup-policy")
-	useStandaloneDB, _ := cmd.Flags().GetBool("use-standalone-db")
 	disableCoreHA, _ := cmd.Flags().GetBool("disable-core-ha")
-	useCNPG := !useStandaloneDB
 
 	if useOBCCleanupPolicy {
 		sys.Spec.CleanupPolicy.Confirmation = nbv1.DeleteOBCConfirmation
@@ -429,19 +426,17 @@ func RunCreate(cmd *cobra.Command, args []string) {
 		}
 	}
 
-	if useCNPG {
-		dbVolumeSize := ""
-		if sys.Spec.DBVolumeResources != nil {
-			dbVolumeSize = sys.Spec.DBVolumeResources.Requests.Storage().String()
-		}
-		sys.Spec.DBSpec = &nbv1.NooBaaDBSpec{
-			DBImage:              sys.Spec.DBImage,
-			PostgresMajorVersion: &options.PostgresMajorVersion,
-			Instances:            &options.PostgresInstances,
-			DBResources:          sys.Spec.DBResources,
-			DBMinVolumeSize:      dbVolumeSize,
-			DBStorageClass:       sys.Spec.DBStorageClass,
-		}
+	dbVolumeSize := ""
+	if sys.Spec.DBVolumeResources != nil {
+		dbVolumeSize = sys.Spec.DBVolumeResources.Requests.Storage().String()
+	}
+	sys.Spec.DBSpec = &nbv1.NooBaaDBSpec{
+		DBImage:              sys.Spec.DBImage,
+		PostgresMajorVersion: &options.PostgresMajorVersion,
+		Instances:            &options.PostgresInstances,
+		DBResources:          sys.Spec.DBResources,
+		DBMinVolumeSize:      dbVolumeSize,
+		DBStorageClass:       sys.Spec.DBStorageClass,
 	}
 
 	// TODO check PVC if exist and the system does not exist -
@@ -815,16 +810,14 @@ func CheckNooBaaImages(cmd *cobra.Command, sys *nbv1.NooBaa, args []string) stri
 func CheckNooBaaDBImages(cmd *cobra.Command, sys *nbv1.NooBaa, args []string) string {
 	log := util.Logger()
 
-	desiredImage := ""
-	runningImage := ""
-	if sys.Spec.DBImage != nil {
-		desiredImage = *sys.Spec.DBImage
+	if sys.Spec.DBSpec == nil || sys.Spec.ExternalPgSecret != nil {
+		return ""
 	}
-	sts := util.KubeObject(bundle.File_deploy_internal_statefulset_postgres_db_yaml).(*appsv1.StatefulSet)
-	sts.Name = "noobaa-db-pg"
-	sts.Namespace = options.Namespace
-	if util.KubeCheckQuiet(sts) {
-		runningImage = sts.Spec.Template.Spec.Containers[0].Image
+	desiredImage := getDesiredDbImage(sys.Spec.DBSpec)
+	runningImage := ""
+	cluster := cnpg.GetCnpgClusterObj(sys.Namespace, sys.Name+pgClusterSuffix)
+	if util.KubeCheckQuiet(cluster) {
+		runningImage = cluster.Status.Image
 	}
 	if desiredImage != "" && runningImage != "" && desiredImage != runningImage {
 		log.Warnf("⚠️  The desired db image and the running db image are not the same")
@@ -890,22 +883,6 @@ func RunStatus(cmd *cobra.Command, args []string) {
 	sysKey := client.ObjectKey{Namespace: options.Namespace, Name: options.SystemName}
 	r := NewReconciler(sysKey, klient, scheme.Scheme, nil)
 	r.CheckAll()
-	var NooBaaDB = r.NooBaaPostgresDB
-
-	if r.shouldReconcileStandaloneDB() {
-		// NoobaaDB
-		for i := range NooBaaDB.Spec.VolumeClaimTemplates {
-			t := &NooBaaDB.Spec.VolumeClaimTemplates[i]
-			pvc := &corev1.PersistentVolumeClaim{
-				TypeMeta: metav1.TypeMeta{Kind: "PersistentVolumeClaim"},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      t.Name + "-" + NooBaaDB.Name + "-0",
-					Namespace: options.Namespace,
-				},
-			}
-			util.KubeCheck(pvc)
-		}
-	}
 
 	// sys := cli.LoadSystemDefaults()
 	// util.KubeCheck(cli.Client, sys)
@@ -1503,36 +1480,6 @@ func IsRunningInCluster() bool {
 func ConnectAuto() (*Client, error) {
 	isExternal := !IsRunningInCluster()
 	return Connect(isExternal)
-}
-
-// GetDesiredDBImage returns the desired DB image according to spec or env or default (in options)
-func GetDesiredDBImage(sys *nbv1.NooBaa, currentImage string) string {
-	// Postgres upgrade failure workaround
-	// if the current Postgres image is a postgresql-12 image, use NOOBAA_PSQL12_IMAGE. otherwise use GetdesiredDBImage
-	if IsPostgresql12Image(currentImage) {
-		psql12Image, ok := os.LookupEnv("NOOBAA_PSQL_12_IMAGE")
-		util.Logger().Warnf("The current Postgres image is a postgresql-12 image. using (%s)", psql12Image)
-		if !ok {
-			psql12Image = currentImage
-			util.Logger().Warnf("NOOBAA_PSQL_12_IMAGE is not set. using the current image %s", currentImage)
-		}
-		return psql12Image
-	}
-
-	if sys.Spec.DBImage != nil {
-		return *sys.Spec.DBImage
-	}
-
-	if os.Getenv("NOOBAA_DB_IMAGE") != "" {
-		return os.Getenv("NOOBAA_DB_IMAGE")
-	}
-
-	return options.DBImage
-}
-
-// IsPostgresql12Image checks if the image is a postgresql-12 image
-func IsPostgresql12Image(image string) bool {
-	return strings.Contains(image, "postgresql-12")
 }
 
 // CheckSystem checks the state of the system and initializes its status fields

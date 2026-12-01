@@ -923,10 +923,6 @@ func (r *Reconciler) shouldReconcileCNPGCluster() bool {
 	return r.NooBaa.Spec.DBSpec != nil && r.NooBaa.Spec.ExternalPgSecret == nil
 }
 
-func (r *Reconciler) shouldReconcileStandaloneDB() bool {
-	return r.NooBaa.Spec.DBSpec == nil && r.NooBaa.Spec.ExternalPgSecret == nil
-}
-
 func (r *Reconciler) getClusterSecretName() string {
 	return r.CNPGCluster.Name + "-app"
 }
