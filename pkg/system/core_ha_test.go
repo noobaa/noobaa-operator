@@ -37,6 +37,40 @@ func TestGetDesiredCoreReplicas(t *testing.T) {
 	}
 }
 
+// TestLoadSystemDefaultsDisableCoreHA ensures --dev/--mini disable core HA in the
+// shared defaults path used by both create and yaml (not only RunCreate).
+func TestLoadSystemDefaultsDisableCoreHA(t *testing.T) {
+	origDev, origMini := options.DevEnv, options.MiniEnv
+	t.Cleanup(func() {
+		options.DevEnv, options.MiniEnv = origDev, origMini
+	})
+
+	tests := []struct {
+		name          string
+		dev           bool
+		mini          bool
+		wantDisableHA bool
+		wantProfile   nbv1.PerformanceProfileType
+	}{
+		{name: "default keeps HA", wantDisableHA: false},
+		{name: "dev disables HA", dev: true, wantDisableHA: true, wantProfile: nbv1.PerformanceProfileDevEnv},
+		{name: "mini disables HA", mini: true, wantDisableHA: true, wantProfile: nbv1.PerformanceProfileMiniEnv},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			options.DevEnv, options.MiniEnv = tt.dev, tt.mini
+			sys := LoadSystemDefaults()
+			if sys.Spec.DisableCoreHA != tt.wantDisableHA {
+				t.Fatalf("DisableCoreHA = %v, want %v", sys.Spec.DisableCoreHA, tt.wantDisableHA)
+			}
+			if sys.Spec.PerformanceProfile != tt.wantProfile {
+				t.Fatalf("PerformanceProfile = %q, want %q", sys.Spec.PerformanceProfile, tt.wantProfile)
+			}
+		})
+	}
+}
+
 func TestIsCorePodStale(t *testing.T) {
 	t.Parallel()
 
