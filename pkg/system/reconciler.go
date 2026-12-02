@@ -735,7 +735,8 @@ func (r *Reconciler) ReconcilePhases() error {
 	if err := r.ReconcilePhaseConfiguring(); err != nil {
 		return err
 	}
-	// Reconcile client configuration and serving core health before attempting DB cleanup.
+	// Attempt StatefulSet DB cleanup after all phases complete.
+	// Systems joined to another NooBaa system do not manage a local DB.
 	if r.JoinSecret == nil {
 		if err := r.cleanupStandaloneDB(); err != nil {
 			return err
