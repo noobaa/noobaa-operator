@@ -318,7 +318,7 @@ func NewReconciler(
 	r.ServiceAccount.Name = r.Request.Name
 	r.CoreApp.Name = r.Request.Name + "-core"
 	r.CoreLease.Name = r.Request.Name + "-core-lease"
-	r.CoreAppConfig.Name = "noobaa-config"
+	r.CoreAppConfig.Name = util.CoreAppConfigMapName
 	r.BgWorkersApp.Name = r.Request.Name + "-bg-workers"
 	r.ServiceBgWorkers.Name = r.Request.Name + "-bg-workers"
 	r.ServiceMonitorBgWorkers.Name = r.ServiceBgWorkers.Name + "-service-monitor"

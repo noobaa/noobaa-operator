@@ -1585,7 +1585,7 @@ func LoadConfigMapFromFlags() {
 	if options.DebugLevel != "default_level" || options.OperatorLogLevel != "info" {
 		cm := util.KubeObject(bundle.File_deploy_internal_configmap_empty_yaml).(*corev1.ConfigMap)
 		cm.Namespace = options.Namespace
-		cm.Name = "noobaa-config"
+		cm.Name = util.CoreAppConfigMapName
 
 		DefaultConfigMapData := map[string]string{
 			"NOOBAA_LOG_LEVEL":   options.DebugLevel,

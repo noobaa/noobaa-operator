@@ -7,6 +7,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,6 +32,17 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
+
+// coreConfigPodAgentEnvKeys are the noobaa-config keys that are reflected as env variables
+// into the pv-pool agent pods. Keep in sync with deploy/internal/pod-agent.yaml, which must
+// declare each of these names with an empty value: setCoreConfigEnv fills the value from the
+// config map, and needUpdate compares it so that changing the key recreates the agent pods.
+var coreConfigPodAgentEnvKeys = []string{
+	"NOOBAA_LOG_LEVEL",
+	"NOOBAA_LOG_COLOR",
+	"ROLLBACK_N2N_TO_ICE",
+	"N2N_TLS_DISABLED",
+}
 
 // ModeInfo holds local information for a backing store mode.
 type ModeInfo struct {
@@ -134,7 +146,7 @@ func NewReconciler(
 	r.BackingStore.Name = r.Request.Name
 	r.NooBaa.Name = options.SystemName
 	r.ServiceAccount.Name = options.SystemName
-	r.CoreAppConfig.Name = "noobaa-config"
+	r.CoreAppConfig.Name = util.CoreAppConfigMapName
 
 	// Set secret names to empty
 	r.Secret.Namespace = ""
@@ -1226,12 +1238,12 @@ func (r *Reconciler) needUpdate(pod *corev1.Pod) bool {
 		return true
 	}
 
-	for _, name := range []string{"NOOBAA_LOG_LEVEL", "NOOBAA_LOG_COLOR", "ROLLBACK_N2N_TO_ICE"} {
+	for _, name := range coreConfigPodAgentEnvKeys {
 		configMapValue := r.CoreAppConfig.Data[name]
-		noobaaLogEnvVar := util.GetEnvVariable(&c.Env, name)
+		envVar := util.GetEnvVariable(&c.Env, name)
 
-		if (noobaaLogEnvVar == nil && configMapValue != "") || (noobaaLogEnvVar != nil && configMapValue != noobaaLogEnvVar.Value) {
-			r.Logger.Warnf("%s Env variable change detected: (%v) on the config map (%v)", name, noobaaLogEnvVar, configMapValue)
+		if (envVar == nil && configMapValue != "") || (envVar != nil && configMapValue != envVar.Value) {
+			r.Logger.Warnf("%s Env variable change detected: (%v) on the config map (%v)", name, envVar, configMapValue)
 			return true
 		}
 	}
@@ -1340,19 +1352,20 @@ func (r *Reconciler) isPodinNoobaa(pod *corev1.Pod) bool {
 	return false
 }
 
+// setCoreConfigEnv copies the noobaa-config values of coreConfigPodAgentEnvKeys
+// into the matching env variables of the agent container.
+func (r *Reconciler) setCoreConfigEnv(c *corev1.Container) {
+	for j := range c.Env {
+		if slices.Contains(coreConfigPodAgentEnvKeys, c.Env[j].Name) {
+			c.Env[j].Value = r.CoreAppConfig.Data[c.Env[j].Name]
+		}
+	}
+}
+
 func (r *Reconciler) updatePodTemplate() error {
 	log := r.Logger.WithField("func", "updatePodTemplate")
 	c := &r.PodAgentTemplate.Spec.Containers[0]
-	for j := range c.Env {
-		switch c.Env[j].Name {
-		case "NOOBAA_LOG_LEVEL":
-			c.Env[j].Value = r.CoreAppConfig.Data["NOOBAA_LOG_LEVEL"]
-		case "NOOBAA_LOG_COLOR":
-			c.Env[j].Value = r.CoreAppConfig.Data["NOOBAA_LOG_COLOR"]
-		case "ROLLBACK_N2N_TO_ICE":
-			c.Env[j].Value = r.CoreAppConfig.Data["ROLLBACK_N2N_TO_ICE"]
-		}
-	}
+	r.setCoreConfigEnv(c)
 	util.ReflectEnvVariable(&c.Env, "HTTP_PROXY")
 	util.ReflectEnvVariable(&c.Env, "HTTPS_PROXY")
 	util.ReflectEnvVariable(&c.Env, "NO_PROXY")

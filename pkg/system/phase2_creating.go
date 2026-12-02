@@ -1862,6 +1862,7 @@ func (r *Reconciler) SetDesiredCoreAppConfig() error {
 		"NOOBAA_LOG_LEVEL":             "default_level",
 		"NOOBAA_LOG_COLOR":             "true",
 		"ROLLBACK_N2N_TO_ICE":          "false",
+		"N2N_TLS_DISABLED":             "false",
 		"NOOBAA_METRICS_AUTH_ENABLED":  "true",
 		"NOOBAA_VERSION_AUTH_ENABLED":  "true",
 		"ENDPOINT_SYSTEM_STORE_SOURCE": "core", // by default, load the system store in the endpoint from the core instead of the DB

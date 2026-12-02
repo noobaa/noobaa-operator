@@ -86,7 +86,15 @@ func Add(mgr manager.Manager) error {
 	if err != nil {
 		return err
 	}
-	err = c.Watch(source.Kind[client.Object](mgr.GetCache(), &corev1.ConfigMap{}, ownerHandler, &filterForNoobaaOwnerPredicate, &logEventsPredicate))
+	// The NooBaa CR owns noobaa-config. Map its events to the pv-pool BackingStores
+	// that copy ConfigMap values into their agent pods.
+	configMapHandler := handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
+		return backingstore.MapConfigMapToBackingStores(types.NamespacedName{
+			Name:      obj.GetName(),
+			Namespace: obj.GetNamespace(),
+		})
+	})
+	err = c.Watch(source.Kind[client.Object](mgr.GetCache(), &corev1.ConfigMap{}, configMapHandler, &filterForNoobaaOwnerPredicate, &logEventsPredicate))
 	if err != nil {
 		return err
 	}
