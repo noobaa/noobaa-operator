@@ -269,9 +269,11 @@ func LoadSystemDefaults() *nbv1.NooBaa {
 	}
 	if options.MiniEnv {
 		sys.Spec.PerformanceProfile = nbv1.PerformanceProfileMiniEnv
+		sys.Spec.DisableCoreHA = true
 	}
 	if options.DevEnv {
 		sys.Spec.PerformanceProfile = nbv1.PerformanceProfileDevEnv
+		sys.Spec.DisableCoreHA = true
 	}
 	for _, componentName := range []string{"core", "db", "endpoints"} {
 		if viper.IsSet(fmt.Sprintf("resources.%s", componentName)) {
@@ -371,7 +373,7 @@ func RunCreate(cmd *cobra.Command, args []string) {
 	if useOBCCleanupPolicy {
 		sys.Spec.CleanupPolicy.Confirmation = nbv1.DeleteOBCConfirmation
 	}
-	if disableCoreHA || options.DevEnv || options.MiniEnv {
+	if disableCoreHA {
 		sys.Spec.DisableCoreHA = true
 	}
 	if coreResourcesJSON != "" {
