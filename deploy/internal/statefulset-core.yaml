@@ -157,6 +157,11 @@ spec:
                 configMapKeyRef:
                   name: noobaa-config
                   key: ROLLBACK_N2N_TO_ICE
+            - name: N2N_TLS_DISABLED
+              valueFrom:
+                configMapKeyRef:
+                  name: noobaa-config
+                  key: N2N_TLS_DISABLED
             - name: NOOBAA_METRICS_AUTH_ENABLED
               valueFrom:
                 configMapKeyRef:

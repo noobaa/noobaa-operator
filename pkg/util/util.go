@@ -93,6 +93,10 @@ const (
 	topologyConstraintsEnabledKubeVersion = "1.26.0"
 	trueStr                               = "true"
 
+	// CoreAppConfigMapName is the name of the config map that holds the noobaa
+	// application configuration (delivered to the pods as env variables).
+	CoreAppConfigMapName = "noobaa-config"
+
 	// ServiceServingCertCAFile points to OCP default root CA list
 	ServiceServingCertCAFile = "/var/run/secrets/kubernetes.io/serviceaccount/service-ca.crt"
 

@@ -4685,7 +4685,7 @@ spec:
                 name: noobaa-config
 `
 
-const Sha256_deploy_internal_deployment_endpoint_yaml = "203ae626d1d27ff93c7dc95aae937b28f44e9a6967e4ef1f01320259c5ff66da"
+const Sha256_deploy_internal_deployment_endpoint_yaml = "ef62dedba951261fb2786124662d3a67cd487e215532bb45a3ebeee9dedaead5"
 
 const File_deploy_internal_deployment_endpoint_yaml = `apiVersion: apps/v1
 kind: Deployment
@@ -4814,6 +4814,11 @@ spec:
                 configMapKeyRef:
                   name: noobaa-config
                   key: ROLLBACK_N2N_TO_ICE
+            - name: N2N_TLS_DISABLED
+              valueFrom:
+                configMapKeyRef:
+                  name: noobaa-config
+                  key: N2N_TLS_DISABLED
             - name: NOOBAA_METRICS_AUTH_ENABLED
               valueFrom:
                 configMapKeyRef:
@@ -5460,7 +5465,7 @@ spec:
       storage: 30Gi
 `
 
-const Sha256_deploy_internal_pod_agent_yaml = "2e435d78432dbeb8e23caca8ad4e32cc9ed17305591afbf55eaca3d33a8ec653"
+const Sha256_deploy_internal_pod_agent_yaml = "e45045f133bd75e91bc3213dad50afb9db0980f701585cf0080b0b0d5fac8055"
 
 const File_deploy_internal_pod_agent_yaml = `apiVersion: v1
 kind: Pod
@@ -5492,6 +5497,7 @@ spec:
         - name: NOOBAA_LOG_LEVEL
         - name: NOOBAA_LOG_COLOR
         - name: ROLLBACK_N2N_TO_ICE
+        - name: N2N_TLS_DISABLED
       command: ["/noobaa_init_files/noobaa_init.sh", "agent"]
       # Insert the relevant image for the agent
       ports:
@@ -6474,7 +6480,7 @@ spec:
                   resource: limits.memory
 `
 
-const Sha256_deploy_internal_statefulset_core_yaml = "5247ac2e0cf4fcb164cfd60f523b06b436d67622837b1b2cc9c6b723be6eabbd"
+const Sha256_deploy_internal_statefulset_core_yaml = "47e38392a0565263f6d33819725f1a075256e21b9a151e7dda6e7751c08b55c5"
 
 const File_deploy_internal_statefulset_core_yaml = `apiVersion: apps/v1
 kind: StatefulSet
@@ -6635,6 +6641,11 @@ spec:
                 configMapKeyRef:
                   name: noobaa-config
                   key: ROLLBACK_N2N_TO_ICE
+            - name: N2N_TLS_DISABLED
+              valueFrom:
+                configMapKeyRef:
+                  name: noobaa-config
+                  key: N2N_TLS_DISABLED
             - name: NOOBAA_METRICS_AUTH_ENABLED
               valueFrom:
                 configMapKeyRef:
