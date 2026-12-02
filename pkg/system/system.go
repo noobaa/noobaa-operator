@@ -426,18 +426,7 @@ func RunCreate(cmd *cobra.Command, args []string) {
 		}
 	}
 
-	dbVolumeSize := ""
-	if sys.Spec.DBVolumeResources != nil {
-		dbVolumeSize = sys.Spec.DBVolumeResources.Requests.Storage().String()
-	}
-	sys.Spec.DBSpec = &nbv1.NooBaaDBSpec{
-		DBImage:              sys.Spec.DBImage,
-		PostgresMajorVersion: &options.PostgresMajorVersion,
-		Instances:            &options.PostgresInstances,
-		DBResources:          sys.Spec.DBResources,
-		DBMinVolumeSize:      dbVolumeSize,
-		DBStorageClass:       sys.Spec.DBStorageClass,
-	}
+	setDefaultManagedDBSpec(sys)
 
 	// TODO check PVC if exist and the system does not exist -
 	// fail and suggest to delete them first with cli system delete.
@@ -668,6 +657,7 @@ func RunList(cmd *cobra.Command, args []string) {
 // RunYaml runs a CLI command
 func RunYaml(cmd *cobra.Command, args []string) {
 	sys := LoadSystemDefaults()
+	setDefaultManagedDBSpec(sys)
 	p := printers.YAMLPrinter{}
 	util.Panic(p.PrintObj(sys, os.Stdout))
 }
@@ -1555,4 +1545,25 @@ func SetAllowNoobaaDeletion(noobaa *nbv1.NooBaa) error {
 		}
 	}
 	return nil
+}
+
+// setDefaultManagedDBSpec configures CNPG for newly generated main-cluster CRs.
+// Keep this in the creation paths so existing standalone systems are not switched to a new database.
+func setDefaultManagedDBSpec(sys *nbv1.NooBaa) {
+	if sys.Spec.DBSpec != nil || sys.Spec.ExternalPgSecret != nil || sys.Spec.JoinSecret != nil {
+		return
+	}
+
+	dbVolumeSize := ""
+	if sys.Spec.DBVolumeResources != nil {
+		dbVolumeSize = sys.Spec.DBVolumeResources.Requests.Storage().String()
+	}
+	sys.Spec.DBSpec = &nbv1.NooBaaDBSpec{
+		DBImage:              sys.Spec.DBImage,
+		PostgresMajorVersion: &options.PostgresMajorVersion,
+		Instances:            &options.PostgresInstances,
+		DBResources:          sys.Spec.DBResources,
+		DBMinVolumeSize:      dbVolumeSize,
+		DBStorageClass:       sys.Spec.DBStorageClass,
+	}
 }
