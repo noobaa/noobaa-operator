@@ -113,6 +113,14 @@ type NooBaaSpec struct {
 	// +optional
 	BgWorkersPriorityClassName string `json:"bgWorkersPriorityClassName,omitempty"`
 
+	// BgExecutorsResources (optional) overrides the default resource requirements for the noobaa-bg-executors container
+	// +optional
+	BgExecutorsResources *corev1.ResourceRequirements `json:"bgExecutorsResources,omitempty"`
+
+	// BgExecutorsPriorityClassName (optional) overrides the priority class for the bg-executors pods
+	// +optional
+	BgExecutorsPriorityClassName string `json:"bgExecutorsPriorityClassName,omitempty"`
+
 	// LogResources (optional) overrides the default resource requirements for the noobaa-log-processor container
 	// +optional
 	LogResources *corev1.ResourceRequirements `json:"logResources,omitempty"`
@@ -278,7 +286,7 @@ type NooBaaSpec struct {
 	BucketNotifications BucketNotificationsSpec `json:"bucketNotifications,omitempty"`
 
 	// PerformanceProfile (optional) selects a bundle of resource and count
-	// settings for the core, db, endpoint, and bg-workers components.
+	// settings for the core, db, endpoint, bg-workers, and bg-executors components.
 	// Explicit per-component resource/count fields take precedence over the profile.
 	// +optional
 	// +kubebuilder:validation:Enum=default;mixed-workload;small-objects;dev-env;mini-env

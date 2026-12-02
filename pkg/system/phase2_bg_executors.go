@@ -66,8 +66,6 @@ func (r *Reconciler) SetDesiredBgExecutorsApp() error {
 			util.MergeEnvArrays(&c.Env, &def.Env)
 			c.Command = append([]string(nil), def.Command...)
 			c.Ports = append([]corev1.ContainerPort(nil), def.Ports...)
-			// Keep bundle defaults on existing Deployments (CreateOrUpdate starts from live object).
-			c.Resources = def.Resources
 			c.ReadinessProbe = def.ReadinessProbe.DeepCopy()
 			if def.SecurityContext != nil {
 				c.SecurityContext = def.SecurityContext.DeepCopy()
@@ -81,6 +79,7 @@ func (r *Reconciler) SetDesiredBgExecutorsApp() error {
 			continue
 		}
 
+		c.Resources = getBgExecutorsResources(r.NooBaa)
 		c.Image = r.NooBaa.Status.ActualImage
 		util.ReflectEnvVariable(&c.Env, "HTTP_PROXY")
 		util.ReflectEnvVariable(&c.Env, "HTTPS_PROXY")
@@ -239,8 +238,7 @@ func (r *Reconciler) SetDesiredBgExecutorsApp() error {
 	}
 	podSpec.Tolerations = r.NooBaa.Spec.Tolerations
 	podSpec.Affinity = r.GetAffinity()
-	// Reuse bg-workers priority for now; dedicated field can come later.
-	podSpec.PriorityClassName = r.NooBaa.Spec.BgWorkersPriorityClassName
+	podSpec.PriorityClassName = r.NooBaa.Spec.BgExecutorsPriorityClassName
 
 	if r.BgExecutorsApp.Spec.Template.Annotations == nil {
 		r.BgExecutorsApp.Spec.Template.Annotations = make(map[string]string)
