@@ -3082,9 +3082,11 @@ func secretDataString(secret *corev1.Secret, key string) string {
 // It also includes PVCs left over from previous pods.
 func IsStatefulSetPVC(pvc metav1.Object, sts *appsv1.StatefulSet) bool {
 	// Include ownerless claims and old pod indexes, not only current replicas.
-	for _, template := range sts.Spec.VolumeClaimTemplates {
-		pvcIndex, matches := strings.CutPrefix(pvc.GetName(), template.Name+"-"+sts.Name+"-")
+	for _, claimTemplate := range sts.Spec.VolumeClaimTemplates {
+		pvcIndex, matches := strings.CutPrefix(pvc.GetName(), claimTemplate.Name+"-"+sts.Name+"-")
 		if matches {
+			// StatefulSet PVC names are <claim template>-<StatefulSet name>-<numeric pod index>.
+			// Check the index to avoid matching unrelated PVCs that only share the prefix.
 			if _, err := strconv.ParseUint(pvcIndex, 10, 32); err == nil {
 				return true
 			}
@@ -3125,7 +3127,7 @@ func EnsureNooBaaPVCOwner(ctx context.Context, pvcMetadata *metav1.PartialObject
 			return err
 		}
 		if pvc.UID != pvcMetadata.UID || !pvc.DeletionTimestamp.IsZero() {
-			log.WithContext(ctx).Warnf("skipping PVC owner update: PVC %s/%s is being deleted or was replaced", pvc.Namespace, pvc.Name)
+			log.Warnf("skipping PVC owner update: PVC %s/%s is being deleted or was replaced", pvc.Namespace, pvc.Name)
 			return nil
 		}
 		if HasNooBaaOwnerReference(pvc, nb) {
@@ -3133,12 +3135,13 @@ func EnsureNooBaaPVCOwner(ctx context.Context, pvcMetadata *metav1.PartialObject
 			return nil
 		}
 		pvcBeforeOwnerUpdate := pvc.DeepCopy()
-		// Add a non-controller owner without changing existing controller ownership.
+		// Add the NooBaa owner while preserving existing owner references.
 		pvc.OwnerReferences = append(pvc.OwnerReferences, metav1.OwnerReference{
 			APIVersion: nbv1.SchemeGroupVersion.String(), Kind: "NooBaa", Name: nb.Name, UID: nb.UID,
 		})
-		// Re-read concurrent owner changes on conflict instead of overwriting them.
-		if err := klient.Patch(ctx, pvc, client.MergeFromWithOptions(pvcBeforeOwnerUpdate, client.MergeFromWithOptimisticLock{})); err != nil {
+		// Reject the patch if the PVC changed; RetryOnConflict then re-reads it and retries.
+		patch := client.MergeFromWithOptions(pvcBeforeOwnerUpdate, client.MergeFromWithOptimisticLock{}) // MergeFromWithOptimisticLock{} adds a resource-version check
+		if err := klient.Patch(ctx, pvc, patch); err != nil {
 			return err
 		}
 		hasNooBaaOwner = HasNooBaaOwnerReference(pvc, nb)

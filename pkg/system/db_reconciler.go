@@ -991,7 +991,8 @@ func (r *Reconciler) wasClusterSpecChanged(existingClusterSpec *cnpgv1.ClusterSp
 // -----------------------------------------------------------------------------
 
 // cleanupStandaloneDB removes the StatefulSet DB once CNPG is ready and DB clients have switched to it.
-// PVCs are retained; StatefulSet DB creation remains supported until it is removed separately.
+// PVCs are kept by adding the NooBaa CR as an owner, so deleting the StatefulSet does not delete them.
+// Deleting the NooBaa CR can delete these PVCs.
 func (r *Reconciler) cleanupStandaloneDB() error {
 	r.waitingForDBClientsToUseCNPG = false
 	r.waitingForDBPVCsToBeRetained = false
@@ -1081,8 +1082,8 @@ func (r *Reconciler) ensureDBPVCsOwnedByNooBaa(sts *appsv1.StatefulSet) (bool, e
 		if !util.IsStatefulSetPVC(&pvcMetadata, sts) {
 			continue
 		}
-		protected, err := util.EnsureNooBaaPVCOwner(r.Ctx, &pvcMetadata, nb)
-		if err != nil || !protected {
+		hasNooBaaOwner, err := util.EnsureNooBaaPVCOwner(r.Ctx, &pvcMetadata, nb)
+		if err != nil || !hasNooBaaOwner {
 			return false, err
 		}
 	}
