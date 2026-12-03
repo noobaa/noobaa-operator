@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"reflect"
 	"strings"
 	"time"
 
@@ -31,7 +30,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -144,8 +142,6 @@ func (r *Reconciler) ReconcilePhaseCreatingForMainClusters() error {
 		if err := r.ReconcileCNPGCluster(); err != nil {
 			return err
 		}
-	} else {
-		r.Logger.Infof("noobaa spec has no db spec. will use a standalone DB and not a cluster")
 	}
 
 	// reconcile the core app config
@@ -169,25 +165,10 @@ func (r *Reconciler) ReconcilePhaseCreatingForMainClusters() error {
 	if err := r.ReconcileObject(r.SecretServer, nil); err != nil {
 		return err
 	}
-	if r.shouldReconcileStandaloneDB() {
-		if err := r.ReconcileObject(r.SecretDB, nil); err != nil {
-			return err
-		}
-	}
 	if err := r.ReconcileRootSecret(); err != nil {
 		return err
 	}
 
-	// create the db only if postgres secret is not given
-	if r.shouldReconcileStandaloneDB() {
-		if err := r.ReconcileDB(); err != nil {
-			return err
-		}
-
-		if err := r.ReconcileObject(r.ServiceDbPg, r.SetDesiredServiceDBForPostgres); err != nil {
-			return err
-		}
-	}
 	// create bucket logging pvc if not provided by user for 'Guaranteed' logging in ODF env
 	if r.NooBaa.Spec.BucketLogging.LoggingType == nbv1.BucketLoggingTypeGuaranteed {
 		if err := r.ReconcileODFPersistentLoggingPVC(
@@ -520,146 +501,6 @@ func (r *Reconciler) SetDesiredRouteIam() error {
 	return nil
 }
 
-// SetDesiredServiceDBForPostgres updates the postgres service
-func (r *Reconciler) SetDesiredServiceDBForPostgres() error {
-	r.ServiceDbPg.Spec.Selector["noobaa-db"] = "postgres"
-	r.ServiceDbPg.Spec.Ports[0].Name = "postgres"
-	r.ServiceDbPg.Spec.Ports[0].Port = 5432
-	r.ServiceDbPg.Spec.Ports[0].TargetPort = intstr.FromInt(5432)
-	return nil
-}
-
-// SetDesiredNooBaaDB updates the NooBaaDB as desired for reconciling
-func (r *Reconciler) SetDesiredNooBaaDB() error {
-	var NooBaaDBTemplate *appsv1.StatefulSet = nil
-
-	var NooBaaDB = r.NooBaaPostgresDB
-	if dbLabels, ok := r.NooBaa.Spec.Labels["db"]; ok {
-		NooBaaDB.Spec.Template.Labels = dbLabels
-	}
-	if dbAnnotations, ok := r.NooBaa.Spec.Annotations["db"]; ok {
-		NooBaaDB.Spec.Template.Annotations = dbAnnotations
-	}
-	NooBaaDB.Spec.Template.Labels["noobaa-db"] = "postgres"
-	NooBaaDB.Spec.Selector.MatchLabels["noobaa-db"] = "postgres"
-	NooBaaDB.Spec.ServiceName = r.ServiceDbPg.Name
-	NooBaaDBTemplate = util.KubeObject(bundle.File_deploy_internal_statefulset_postgres_db_yaml).(*appsv1.StatefulSet)
-
-	podSpec := &NooBaaDB.Spec.Template.Spec
-	podSpec.ServiceAccountName = "noobaa-db"
-	defaultUID := int64(10001)
-	defaulfGID := int64(0)
-	defaultFSGroup := int64(0)
-	defaultFSGroupChangePolicy := corev1.FSGroupChangeOnRootMismatch
-
-	podSpec.SecurityContext.RunAsUser = &defaultUID
-	podSpec.SecurityContext.RunAsGroup = &defaulfGID
-	podSpec.SecurityContext.FSGroup = &defaultFSGroup
-	podSpec.SecurityContext.FSGroupChangePolicy = &defaultFSGroupChangePolicy
-	// remove the init conatainer. It was used to workaround a hugepages issue, which was resolved in Postgres
-	podSpec.InitContainers = nil
-
-	for i := range podSpec.Containers {
-		c := &podSpec.Containers[i]
-		if c.Name == "db" {
-			c.Image = GetDesiredDBImage(r.NooBaa, c.Image)
-			if r.NooBaa.Spec.DBResources != nil {
-				c.Resources = *r.NooBaa.Spec.DBResources
-			}
-
-			c.Lifecycle = &corev1.Lifecycle{
-				PreStop: &corev1.LifecycleHandler{
-					Exec: &corev1.ExecAction{
-						Command: []string{"/bin/sh", "-c", "pg_ctl -D /var/lib/pgsql/data/userdata/ -w -t 60 -m fast stop"},
-					},
-				},
-			}
-
-		}
-	}
-
-	if r.NooBaa.Spec.ImagePullSecret == nil {
-		podSpec.ImagePullSecrets =
-			[]corev1.LocalObjectReference{}
-	} else {
-		podSpec.ImagePullSecrets =
-			[]corev1.LocalObjectReference{*r.NooBaa.Spec.ImagePullSecret}
-	}
-	podSpec.Tolerations = r.NooBaa.Spec.Tolerations
-	podSpec.Affinity = r.GetAffinity()
-	podSpec.PriorityClassName = r.NooBaa.Spec.DBPriorityClassName
-
-	if NooBaaDB.UID == "" {
-		for i := range NooBaaDB.Spec.VolumeClaimTemplates {
-			pvc := &NooBaaDB.Spec.VolumeClaimTemplates[i]
-			pvc.Namespace = NooBaaDB.Namespace
-			r.Own(pvc)
-			// unsetting BlockOwnerDeletion to avoid error when trying to own pvc:
-			// "cannot set blockOwnerDeletion if an ownerReference refers to a resource you can't set finalizers on"
-			pvc.OwnerReferences[0].BlockOwnerDeletion = nil
-			switch pvc.Name {
-			case "db":
-				if r.NooBaa.Spec.DBStorageClass != nil {
-					pvc.Spec.StorageClassName = r.NooBaa.Spec.DBStorageClass
-				} else {
-					storageClassName, err := findLocalStorageClass()
-					if err != nil {
-						r.Logger.Errorf("got error finding a default/local storage class. error: %v", err)
-						return err
-					}
-					pvc.Spec.StorageClassName = &storageClassName
-				}
-				if r.NooBaa.Spec.DBVolumeResources != nil {
-					pvc.Spec.Resources = *r.NooBaa.Spec.DBVolumeResources
-				}
-			}
-		}
-
-	} else {
-		// upgrade path add new resources,
-		// merge the volumes & volumeMounts from the template
-		util.MergeVolumeList(&NooBaaDB.Spec.Template.Spec.Volumes, &NooBaaDBTemplate.Spec.Template.Spec.Volumes)
-		for i := range NooBaaDB.Spec.Template.Spec.Containers {
-			util.MergeVolumeMountList(&NooBaaDB.Spec.Template.Spec.Containers[i].VolumeMounts, &NooBaaDBTemplate.Spec.Template.Spec.Containers[i].VolumeMounts)
-		}
-
-		// when already exists we check that there is no update requested to the volumes
-		// otherwise we report that volume update is unsupported
-		for i := range NooBaaDB.Spec.VolumeClaimTemplates {
-			pvc := &NooBaaDB.Spec.VolumeClaimTemplates[i]
-			switch pvc.Name {
-			case "db":
-				currentClass := ""
-				desiredClass := ""
-				if pvc.Spec.StorageClassName != nil {
-					currentClass = *pvc.Spec.StorageClassName
-				}
-				if r.NooBaa.Spec.DBStorageClass != nil {
-					desiredClass = *r.NooBaa.Spec.DBStorageClass
-					if desiredClass != currentClass {
-						r.Logger.Infof("No match between desired DB storage class in noobaa %s and current class in pvc %s",
-							desiredClass, currentClass)
-						r.Recorder.Eventf(r.NooBaa, nil, corev1.EventTypeWarning, "DBStorageClassIsImmutable", "DBStorageClassIsImmutable",
-							"spec.dbStorageClass is immutable and cannot be updated for volume %q in existing %s %q"+
-								" since it requires volume recreate and migrate which is unsupported by the operator",
-							pvc.Name, r.CoreApp.Kind, r.CoreApp.Name)
-					}
-				}
-				if r.NooBaa.Spec.DBVolumeResources != nil &&
-					!reflect.DeepEqual(pvc.Spec.Resources, *r.NooBaa.Spec.DBVolumeResources) {
-					r.Logger.Infof("No match between DB volume resources")
-					r.Recorder.Eventf(r.NooBaa, nil, corev1.EventTypeWarning, "DBVolumeResourcesIsImmutable", "DBVolumeResourcesIsImmutable",
-						"spec.dbVolumeResources is immutable and cannot be updated for volume %q in existing %s %q"+
-							" since it requires volume recreate and migrate which is unsupported by the operator",
-						pvc.Name, r.CoreApp.Kind, r.CoreApp.Name)
-				}
-			}
-		}
-	}
-
-	return nil
-}
-
 func (r *Reconciler) setDesiredCoreEnv(c *corev1.Container) {
 	// Filter out NOOBAA_ROOT_SECRET from env vars to avoid exposing it in pod spec
 	// it is set via mounting the secret as files
@@ -682,14 +523,10 @@ func (r *Reconciler) setDesiredCoreEnv(c *corev1.Container) {
 			c.Env[j].Value = r.SetDesiredAgentProfile(c.Env[j].Value)
 
 		case "POSTGRES_HOST":
-			if r.shouldReconcileStandaloneDB() {
-				c.Env[j].Value = r.NooBaaPostgresDB.Name + "-0." + r.NooBaaPostgresDB.Spec.ServiceName + "." + r.NooBaaPostgresDB.Namespace + ".svc"
-			} else {
-				// CNPG and external-pg both ship the host via mounted secret;
-				// clear the default so noobaa-core reads POSTGRES_HOST_PATH
-				c.Env[j].Value = ""
-				c.Env[j].ValueFrom = nil
-			}
+			// CNPG and external-pg both ship the host via mounted secret;
+			// clear the default so noobaa-core reads POSTGRES_HOST_PATH
+			c.Env[j].Value = ""
+			c.Env[j].ValueFrom = nil
 
 		case "POSTGRES_HOST_RO":
 			if r.shouldReconcileCNPGCluster() {
@@ -709,36 +546,10 @@ func (r *Reconciler) setDesiredCoreEnv(c *corev1.Container) {
 			if r.OAuthEndpoints != nil {
 				c.Env[j].Value = r.OAuthEndpoints.TokenEndpoint
 			}
-		case "POSTGRES_USER":
+		case "POSTGRES_USER", "POSTGRES_PASSWORD":
+			// clear env. it will be passed by mounting the secret
 			c.Env[j].Value = ""
-			if r.shouldReconcileStandaloneDB() {
-				c.Env[j].ValueFrom = &corev1.EnvVarSource{
-					SecretKeyRef: &corev1.SecretKeySelector{
-						LocalObjectReference: corev1.LocalObjectReference{
-							Name: r.SecretDB.Name,
-						},
-						Key: "user",
-					},
-				}
-			} else if r.shouldReconcileCNPGCluster() {
-				// clear env. it will be passed by mounting the secret
-				c.Env[j].ValueFrom = nil
-			}
-		case "POSTGRES_PASSWORD":
-			c.Env[j].Value = ""
-			if r.shouldReconcileStandaloneDB() {
-				c.Env[j].ValueFrom = &corev1.EnvVarSource{
-					SecretKeyRef: &corev1.SecretKeySelector{
-						LocalObjectReference: corev1.LocalObjectReference{
-							Name: r.SecretDB.Name,
-						},
-						Key: "password",
-					},
-				}
-			} else if r.shouldReconcileCNPGCluster() {
-				// clear env. it will be passed by mounting the secret
-				c.Env[j].ValueFrom = nil
-			}
+			c.Env[j].ValueFrom = nil
 		case "POSTGRES_CONNECTION_STRING":
 			// clear env. it will be passed by mounting the secret
 			c.Env[j].Value = ""
@@ -1704,60 +1515,6 @@ func (r *Reconciler) reconcileBgExecutorsRBAC() error {
 		bundle.File_deploy_role_binding_bg_executors_yaml)
 }
 
-// reconcileDBRBAC creates DB scc, role, rolebinding and service account
-func (r *Reconciler) reconcileDBRBAC() error {
-	return r.reconcileRbac(
-		bundle.File_deploy_scc_db_yaml,
-		bundle.File_deploy_service_account_db_yaml,
-		bundle.File_deploy_role_db_yaml,
-		bundle.File_deploy_role_binding_db_yaml)
-}
-
-// ReconcileDB choose between different types of DB
-func (r *Reconciler) ReconcileDB() error {
-
-	if r.NooBaa.Spec.ExternalPgSecret != nil {
-		return nil
-	}
-
-	if err := r.reconcileDBRBAC(); err != nil {
-		return err
-	}
-
-	// those are config maps required by the NooBaaPostgresDB StatefulSet,
-	// if the configMap was not created at this step, NooBaaPostgresDB
-	// would fail to start.
-
-	isDBConfUpdated, reconcileDbError := r.ReconcileDBConfigMap(r.PostgresDBConf, r.SetDesiredPostgresDBConf)
-	if reconcileDbError != nil {
-		return reconcileDbError
-	}
-
-	result, reconcilePostgresError := r.reconcileObjectAndGetResult(r.NooBaaPostgresDB, r.SetDesiredNooBaaDB, false)
-	if reconcilePostgresError != nil {
-		return reconcilePostgresError
-	}
-	if !r.isObjectUpdated(result) && (isDBConfUpdated) {
-		r.Logger.Warn("One of the db configMap was updated but not postgres db")
-		restartError := r.RestartDbPods()
-		if restartError != nil {
-			r.Logger.Warn("Unable to restart db pods")
-		}
-
-	}
-	return nil
-}
-
-// ReconcileDBConfigMap reconcile provided postgres db config map
-func (r *Reconciler) ReconcileDBConfigMap(cm *corev1.ConfigMap, desiredFunc func() error) (bool, error) {
-	r.Own(cm)
-	result, error := r.reconcileObjectAndGetResult(cm, desiredFunc, false)
-	if error != nil {
-		return false, fmt.Errorf("could not update Postgres DB configMap %q in Namespace %q", cm.Name, cm.Namespace)
-	}
-	return r.isObjectUpdated(result), nil
-}
-
 // ReconcileODFPersistentLoggingPVC ensures a persistent logging pvc (either for bucket logging or bucket notificatoins)
 // is properly configured. If needed and possible, allocate one from CephFS
 func (r *Reconciler) ReconcileODFPersistentLoggingPVC(
@@ -1814,39 +1571,6 @@ func (r *Reconciler) preparePersistentLoggingPVC(pvc *corev1.PersistentVolumeCla
 	} else {
 		return false
 	}
-}
-
-// SetDesiredPostgresDBConf fill desired postgres db config map
-func (r *Reconciler) SetDesiredPostgresDBConf() error {
-	dbConfigYaml := util.KubeObject(bundle.File_deploy_internal_configmap_postgres_db_yaml).(*corev1.ConfigMap)
-	r.PostgresDBConf.Data = dbConfigYaml.Data
-
-	overrideField := "noobaa-postgres.conf"
-	operator := r.NooBaa
-	if operator.Spec.DBConf != nil {
-		// If the user has specified a custom "dbConf" in the NooBaa CR then proceed to append that configuration
-		// to the pre-defined configuration
-		r.PostgresDBConf.Data[overrideField] = dbConfigYaml.Data[overrideField] + "\n" + *operator.Spec.DBConf
-	}
-
-	return nil
-}
-
-// RestartDbPods restart db pods
-func (r *Reconciler) RestartDbPods() error {
-	r.Logger.Warn("Restarting postgres db pods")
-
-	dbPodList := &corev1.PodList{}
-	dbPodSelector, _ := labels.Parse("noobaa-db=postgres")
-	if !util.KubeList(dbPodList, &client.ListOptions{Namespace: options.Namespace, LabelSelector: dbPodSelector}) {
-		return fmt.Errorf("failed to list db pods in Namespace %q", options.Namespace)
-	}
-	for _, pod := range dbPodList.Items {
-		if pod.DeletionTimestamp == nil {
-			util.KubeDeleteNoPolling(&pod)
-		}
-	}
-	return nil
 }
 
 // SetDesiredCoreAppConfig initiate the config map with predifined environment variables and their values
