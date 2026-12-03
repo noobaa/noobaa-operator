@@ -72,8 +72,7 @@ type Reconciler struct {
 	PostgresConnectionString string
 	ApplyCAsToPods           string // the path that will be applied to the core and endpoint pods in NODE_EXTRA_CA_CERTS
 
-	waitingForDBClientsToUseCNPG bool // retry cleanup while core or BG pods are still switching to CNPG; continue normal reconciliation
-	waitingForDBPVCsToBeRetained bool // wait for all DB PVCs to have the NooBaa CR as an owner
+	waitingForStandaloneDBCleanup bool // retry best-effort cleanup without blocking normal reconciliation
 
 	NooBaa                    *nbv1.NooBaa
 	ServiceAccount            *corev1.ServiceAccount
@@ -594,7 +593,7 @@ func (r *Reconciler) Reconcile() (res reconcile.Result, reconcileErr error) {
 	}
 
 	err = r.ReconcilePhases()
-	if r.waitingForDBClientsToUseCNPG || r.waitingForDBPVCsToBeRetained {
+	if r.waitingForStandaloneDBCleanup {
 		res.RequeueAfter = 30 * time.Second
 	}
 
@@ -726,6 +725,9 @@ func (r *Reconciler) ReconcilePhases() error {
 	if err := r.ReconcilePhaseVerifying(); err != nil {
 		return err
 	}
+	// Report cleanup guards even when a later phase returns early (for example,
+	// while CNPG is unavailable). Cleanup errors never affect phase status.
+	defer r.cleanupStandaloneDB()
 	if err := r.ReconcilePhaseCreating(); err != nil {
 		return err
 	}
@@ -734,13 +736,6 @@ func (r *Reconciler) ReconcilePhases() error {
 	}
 	if err := r.ReconcilePhaseConfiguring(); err != nil {
 		return err
-	}
-	// Attempt StatefulSet DB cleanup after all phases complete.
-	// Systems joined to another NooBaa system do not manage a local DB.
-	if r.JoinSecret == nil {
-		if err := r.cleanupStandaloneDB(); err != nil {
-			return err
-		}
 	}
 	r.PrintMemUsage("Finishing")
 	return nil

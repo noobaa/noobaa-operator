@@ -990,164 +990,148 @@ func (r *Reconciler) wasClusterSpecChanged(existingClusterSpec *cnpgv1.ClusterSp
 // StatefulSet DB cleanup helpers
 // -----------------------------------------------------------------------------
 
-// cleanupStandaloneDB removes the StatefulSet DB once CNPG is ready and DB clients have switched to it.
-// PVCs are kept by adding the NooBaa CR as an owner, so deleting the StatefulSet does not delete them.
-// Deleting the NooBaa CR can delete these PVCs.
-func (r *Reconciler) cleanupStandaloneDB() error {
-	r.waitingForDBClientsToUseCNPG = false
-	r.waitingForDBPVCsToBeRetained = false
-	if !r.shouldReconcileCNPGCluster() || r.CNPGCluster == nil || !isClusterReady(r.CNPGCluster) || !r.CNPGCluster.DeletionTimestamp.IsZero() {
-		return nil
+// cleanupStandaloneDB is best effort: cleanup must never fail normal reconciliation.
+func (r *Reconciler) cleanupStandaloneDB() {
+	r.waitingForStandaloneDBCleanup = false
+	if !r.shouldReconcileCNPGCluster() || r.JoinSecret != nil {
+		return
 	}
+	if err := r.removeStandaloneDB(); err != nil {
+		r.waitingForStandaloneDBCleanup = true
+		r.Logger.Warnf("skipping standalone DB cleanup: %v", err)
+		r.reportStandaloneDBCleanupSkipped(err)
+	}
+}
 
+// removeStandaloneDB deletes the legacy DB StatefulSet after verifying it is
+// scaled down, CNPG is healthy, and NooBaa components are configured to use CNPG.
+func (r *Reconciler) removeStandaloneDB() error {
 	sts := &appsv1.StatefulSet{}
-	standaloneDBNamespacedName := client.ObjectKey{Namespace: r.NooBaa.Namespace, Name: r.NooBaaPostgresDB.Name}
-	if err := r.Client.Get(r.Ctx, standaloneDBNamespacedName, sts); err != nil {
-		return client.IgnoreNotFound(err)
+	key := client.ObjectKey{Namespace: r.NooBaa.Namespace, Name: r.NooBaaPostgresDB.Name}
+	if err := r.Client.Get(r.Ctx, key, sts); err != nil {
+		if errors.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("cannot read standalone DB StatefulSet %s: %w", key, err)
 	}
-	if !metav1.IsControlledBy(sts, r.NooBaa) || !sts.DeletionTimestamp.IsZero() {
+	if !sts.DeletionTimestamp.IsZero() {
 		return nil
 	}
+	if !metav1.IsControlledBy(sts, r.NooBaa) {
+		return fmt.Errorf("keeping standalone DB StatefulSet %s: it is not controlled by this NooBaa", key)
+	}
+	// Desired replicas must be zero so the controller will not create DB pods.
+	// Observed replicas must also be zero because existing pods may still be terminating.
+	// A nil desired replica count defaults to one.
+	if sts.Spec.Replicas == nil || *sts.Spec.Replicas != 0 || sts.Status.Replicas != 0 {
+		return fmt.Errorf("keeping standalone DB StatefulSet %s: desired and current replicas must both be zero", key)
+	}
+	if r.CNPGCluster == nil {
+		return fmt.Errorf("keeping standalone DB StatefulSet %s: CNPG cluster is unavailable", key)
+	}
+	cluster := &cnpgv1.Cluster{}
+	if err := r.Client.Get(r.Ctx, client.ObjectKeyFromObject(r.CNPGCluster), cluster); err != nil {
+		return fmt.Errorf("cannot read CNPG cluster: %w", err)
+	}
+	if !cluster.DeletionTimestamp.IsZero() || !isClusterReady(cluster) || cluster.Status.ReadyInstances < 1 || cluster.Status.CurrentPrimary == "" {
+		return fmt.Errorf("keeping standalone DB StatefulSet %s: CNPG must be Ready with a ready primary", key)
+	}
+	primary := &corev1.Pod{}
+	if err := r.Client.Get(r.Ctx, client.ObjectKey{Namespace: cluster.Namespace, Name: cluster.Status.CurrentPrimary}, primary); err != nil {
+		return fmt.Errorf("cannot read CNPG primary pod: %w", err)
+	}
+	if !metav1.IsControlledBy(primary, cluster) || !primary.DeletionTimestamp.IsZero() || primary.Status.Phase != corev1.PodRunning || !isPodReady(primary) {
+		return fmt.Errorf("keeping standalone DB StatefulSet %s: CNPG primary pod is not Running and Ready", key)
+	}
 
-	dbClientsReadyForCleanup, err := r.areDBClientsReadyForCleanup()
+	// Verify the secret's host points to CNPG.
+	secret := &corev1.Secret{}
+	if err := r.Client.Get(r.Ctx, client.ObjectKey{Namespace: cluster.Namespace, Name: r.getClusterSecretName()}, secret); err != nil {
+		return fmt.Errorf("cannot read CNPG application secret: %w", err)
+	}
+	host := string(secret.Data["host"])
+	// NooBaa needs metadata writes, so the main host must use the read-write service.
+	service := cluster.Name + "-rw"
+	if host != service && host != service+"."+cluster.Namespace && host != service+"."+cluster.Namespace+".svc" && host != service+"."+cluster.Namespace+".svc.cluster.local" {
+		return fmt.Errorf("keeping standalone DB StatefulSet %s: application secret host does not point to the CNPG read-write service", key)
+	}
+
+	// Check the current core and endpoint configuration.
+	core := &appsv1.StatefulSet{}
+	if err := r.Client.Get(r.Ctx, client.ObjectKeyFromObject(r.CoreApp), core); err != nil {
+		return fmt.Errorf("cannot read core StatefulSet: %w", err)
+	}
+	endpoint := &appsv1.Deployment{}
+	if err := r.Client.Get(r.Ctx, client.ObjectKeyFromObject(r.DeploymentEndpoint), endpoint); err != nil {
+		return fmt.Errorf("cannot read endpoint Deployment: %w", err)
+	}
+	if !r.isDBPodConfiguredForCNPG(&core.Spec.Template.Spec, "core") || !r.isDBPodConfiguredForCNPG(&endpoint.Spec.Template.Spec, "endpoint") {
+		return fmt.Errorf("keeping standalone DB StatefulSet %s: core and endpoint workloads must use the CNPG host", key)
+	}
+	ready, err := r.areDBClientsReadyForCleanup()
 	if err != nil {
-		return err
+		return fmt.Errorf("cannot check DB client pods: %w", err)
 	}
-	if !dbClientsReadyForCleanup {
-		r.waitingForDBClientsToUseCNPG = true
-		r.Logger.Infof("keeping StatefulSet DB %s: waiting for DB clients to switch to CNPG", standaloneDBNamespacedName)
-		return nil
+	if !ready {
+		return fmt.Errorf("keeping standalone DB StatefulSet %s: waiting for DB client pods to use CNPG and a core pod to be Ready", key)
 	}
 
-	// Skip cleanup if deleting the StatefulSet would also delete its PVCs.
-	// Continue normal reconciliation so this policy does not block the system.
-	if policy := sts.Spec.PersistentVolumeClaimRetentionPolicy; policy != nil && policy.WhenDeleted == appsv1.DeletePersistentVolumeClaimRetentionPolicyType {
-		r.Logger.Warnf("skipping StatefulSet DB cleanup for %s: PVC retention policy whenDeleted is Delete; keeping the StatefulSet and its PVCs", standaloneDBNamespacedName)
-		return nil
+	// Preconditions prevent deleting a replacement or a StatefulSet scaled up since the replica check.
+	// PVC retention policy is intentionally not guarded.
+	if err := r.Client.Delete(r.Ctx, sts, client.Preconditions{UID: &sts.UID, ResourceVersion: &sts.ResourceVersion}); err != nil {
+		if errors.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("cannot delete standalone DB StatefulSet %s: %w", key, err)
 	}
-
-	// The StatefulSet controller may make the StatefulSet or a DB pod an owner of a PVC
-	// after our checks. Deleting that owner could then cause Kubernetes to delete the PVC.
-	// Add the NooBaa CR as another owner: Kubernetes keeps the PVC while that CR exists.
-	// Leave this reference after cleanup; deleting the NooBaa CR can delete the PVCs.
-	dbPVCsProtected, err := r.ensureDBPVCsOwnedByNooBaa(sts)
-	if err != nil {
-		return err
+	r.Logger.Infof("deleted standalone DB StatefulSet %s", key)
+	if r.Recorder != nil {
+		r.Recorder.Eventf(r.NooBaa, nil, corev1.EventTypeNormal,
+			"StandaloneDBDeleted", "CleanupStandaloneDB",
+			"Deleted legacy DB StatefulSet %s after verifying CNPG is active. You can manually delete the old StatefulSet PVCs if they are no longer needed. PVC retention policy was left unchanged.", key)
 	}
-	if !dbPVCsProtected {
-		r.waitingForDBPVCsToBeRetained = true
-		return nil
-	}
-
-	r.Logger.Infof("removing StatefulSet DB %s", standaloneDBNamespacedName)
-	// Kubernetes only checks the UID and resource version on deletion when we pass
-	// these preconditions. They prevent deleting a replacement StatefulSet or one
-	// changed after our checks, such as changing its PVC retention policy to Delete.
-	err = r.Client.Delete(r.Ctx, sts,
-		client.Preconditions{UID: &sts.UID, ResourceVersion: &sts.ResourceVersion})
-	return client.IgnoreNotFound(err)
+	return nil
 }
 
-// ensureDBPVCsOwnedByNooBaa protects existing DB PVCs and checks that any new claims
-// created by the StatefulSet controller will inherit the same NooBaa owner.
-func (r *Reconciler) ensureDBPVCsOwnedByNooBaa(sts *appsv1.StatefulSet) (bool, error) {
-	// Read directly from Kubernetes to avoid checking outdated owner references.
-	klient := util.KubeClient()
-	nb := &nbv1.NooBaa{
-		ObjectMeta: metav1.ObjectMeta{Name: r.NooBaa.Name, Namespace: r.NooBaa.Namespace},
-	}
-	if _, _, err := util.KubeGet(nb); err != nil {
-		return false, err
-	}
-	if nb.UID == "" || nb.UID != r.NooBaa.UID || !nb.DeletionTimestamp.IsZero() {
-		r.Logger.Warnf("keeping StatefulSet DB %s/%s: its NooBaa owner is being deleted or was replaced", sts.Namespace, sts.Name)
-		return false, nil
-	}
-	// New PVCs inherit their owners from these templates.
-	// Require the NooBaa owner so PVCs created during cleanup are protected too.
-	for i := range sts.Spec.VolumeClaimTemplates {
-		template := &sts.Spec.VolumeClaimTemplates[i]
-		if !util.HasNooBaaOwnerReference(template, nb) {
-			r.Logger.Warnf("keeping StatefulSet DB %s/%s: PVC template %s could create claims without the live NooBaa owner", sts.Namespace, sts.Name, template.Name)
-			return false, nil
-		}
-	}
+// Save the last reported reason so retries and operator restarts do not repeat the same event.
+// If saving the annotation fails, log the error and try again on the next reconcile.
+func (r *Reconciler) reportStandaloneDBCleanupSkipped(cleanupErr error) {
+	const standaloneDBCleanupSkipReasonAnnotation = "noobaa.io/standalone-db-cleanup-skip-reason"
 
-	pvcMetadataList := &metav1.PartialObjectMetadataList{}
-	pvcMetadataList.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("PersistentVolumeClaimList"))
-	if err := klient.List(r.Ctx, pvcMetadataList, client.InNamespace(sts.Namespace)); err != nil {
-		return false, err
+	if r.Recorder == nil {
+		return
 	}
-	for _, pvcMetadata := range pvcMetadataList.Items {
-		if !util.IsStatefulSetPVC(&pvcMetadata, sts) {
-			continue
-		}
-		hasNooBaaOwner, err := util.EnsureNooBaaPVCOwner(r.Ctx, &pvcMetadata, nb)
-		if err != nil || !hasNooBaaOwner {
-			return false, err
-		}
+	sts := &appsv1.StatefulSet{}
+	key := client.ObjectKey{Namespace: r.NooBaa.Namespace, Name: r.NooBaaPostgresDB.Name}
+	if err := r.Client.Get(r.Ctx, key, sts); err != nil {
+		r.Logger.Warnf("cannot read standalone DB StatefulSet %s: %v", key, err)
+		return
 	}
-	return true, nil
+	reason := cleanupErr.Error()
+	if sts.Annotations[standaloneDBCleanupSkipReasonAnnotation] == reason {
+		return
+	}
+	before := sts.DeepCopy()
+	if sts.Annotations == nil {
+		sts.Annotations = make(map[string]string)
+	}
+	sts.Annotations[standaloneDBCleanupSkipReasonAnnotation] = reason
+	if err := r.Client.Patch(r.Ctx, sts, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
+		r.Logger.Warnf("cannot save standalone DB cleanup skip reason: %v", err)
+		return
+	}
+	r.Recorder.Eventf(r.NooBaa, nil, corev1.EventTypeWarning,
+		"StandaloneDBCleanupSkipped", "CleanupStandaloneDB", "%v", cleanupErr)
 }
 
-// areDBClientsReadyForCleanup checks that core and BG pods are configured to use CNPG
-// and at least one core pod is Running and Ready.
-// Check the pods themselves because existing pods may still have the old DB settings.
-func (r *Reconciler) areDBClientsReadyForCleanup() (bool, error) {
-	pods := &corev1.PodList{}
-	// Custom core labels can omit app=noobaa; component labels are always restored.
-	for _, componentLabel := range []string{"noobaa-core", "noobaa-bg-workers", "noobaa-bg-executors"} {
-		componentPods := &corev1.PodList{}
-		if err := r.Client.List(r.Ctx, componentPods, client.InNamespace(r.NooBaa.Namespace), client.MatchingLabels{componentLabel: r.NooBaa.Name}); err != nil {
-			return false, err
-		}
-		pods.Items = append(pods.Items, componentPods.Items...)
-	}
-
-	// Records whether we found at least one core pod that Kubernetes reports as Running and Ready.
-	hasReadyCorePod := false
-
-	for i := range pods.Items {
-		pod := &pods.Items[i]
-		containerName := ""
-		switch {
-		case pod.Labels["noobaa-core"] == r.NooBaa.Name:
-			containerName = "core"
-		case pod.Labels["noobaa-bg-workers"] == r.NooBaa.Name:
-			containerName = "bg-workers"
-		case pod.Labels["noobaa-bg-executors"] == r.NooBaa.Name:
-			containerName = "bg-executors"
-		default:
-			continue
-		}
-		// Finished pods no longer connect to the DB, so they do not block cleanup.
-		if pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
-			continue
-		}
-		// A terminating pod may still have open connections to the StatefulSet DB.
-		if !pod.DeletionTimestamp.IsZero() {
-			return false, nil
-		}
-
-		dbClientContainerFound := false
-		for j := range pod.Spec.Containers {
-			container := &pod.Spec.Containers[j]
-			if container.Name != containerName {
-				continue
-			}
-			dbClientContainerFound = true
-			if !r.isDBContainerConfiguredForCNPG(container, &pod.Spec) {
-				return false, nil
-			}
-		}
-		if !dbClientContainerFound {
-			return false, nil
-		}
-		if containerName == "core" && pod.Status.Phase == corev1.PodRunning && isPodReady(pod) {
-			hasReadyCorePod = true
+// isDBPodConfiguredForCNPG checks whether the named container in the pod spec is configured to use CNPG.
+func (r *Reconciler) isDBPodConfiguredForCNPG(spec *corev1.PodSpec, containerName string) bool {
+	for i := range spec.Containers {
+		if spec.Containers[i].Name == containerName {
+			return r.isDBContainerConfiguredForCNPG(&spec.Containers[i], spec)
 		}
 	}
-	return hasReadyCorePod, nil
+	return false
 }
 
 func (r *Reconciler) isDBContainerConfiguredForCNPG(container *corev1.Container, podSpec *corev1.PodSpec) bool {
@@ -1175,12 +1159,68 @@ func (r *Reconciler) isDBContainerConfiguredForCNPG(container *corev1.Container,
 		return false
 	}
 
-	// Check that the volume mounts all CNPG app secret keys using their original names.
+	// Check that the CNPG secret's host key is mounted as the host file.
 	for _, volume := range podSpec.Volumes {
 		if volume.Name == secretVolumeName {
 			secret := volume.Secret
-			return secret != nil && secret.SecretName == r.getClusterSecretName() && len(secret.Items) == 0
+			if secret == nil || secret.SecretName != r.getClusterSecretName() {
+				return false
+			}
+			return len(secret.Items) == 0 || slices.ContainsFunc(secret.Items, func(item corev1.KeyToPath) bool {
+				return item.Key == "host" && item.Path == "host"
+			})
 		}
 	}
 	return false
+}
+
+// areDBClientsReadyForCleanup checks that core, endpoint and BG pods are configured to use CNPG
+// and at least one core pod is Running and Ready.
+// Check the pods themselves because existing pods may still have the old DB settings.
+func (r *Reconciler) areDBClientsReadyForCleanup() (bool, error) {
+	pods := &corev1.PodList{}
+	// Custom core labels can omit app=noobaa; component labels are always restored.
+	for _, componentLabel := range []string{"noobaa-core", "noobaa-s3", "noobaa-bg-workers", "noobaa-bg-executors"} {
+		componentPods := &corev1.PodList{}
+		if err := r.Client.List(r.Ctx, componentPods, client.InNamespace(r.NooBaa.Namespace), client.MatchingLabels{componentLabel: r.NooBaa.Name}); err != nil {
+			return false, err
+		}
+		pods.Items = append(pods.Items, componentPods.Items...)
+	}
+
+	// Records whether we found at least one core pod that Kubernetes reports as Running and Ready.
+	hasReadyCorePod := false
+
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		containerName := ""
+		switch {
+		case pod.Labels["noobaa-core"] == r.NooBaa.Name:
+			containerName = "core"
+		case pod.Labels["noobaa-s3"] == r.NooBaa.Name:
+			containerName = "endpoint"
+		case pod.Labels["noobaa-bg-workers"] == r.NooBaa.Name:
+			containerName = "bg-workers"
+		case pod.Labels["noobaa-bg-executors"] == r.NooBaa.Name:
+			containerName = "bg-executors"
+		default:
+			continue
+		}
+		// Finished pods no longer connect to the DB, so they do not block cleanup.
+		if pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+			continue
+		}
+		// A terminating pod may still have open connections to the StatefulSet DB.
+		if !pod.DeletionTimestamp.IsZero() {
+			return false, nil
+		}
+
+		if !r.isDBPodConfiguredForCNPG(&pod.Spec, containerName) {
+			return false, nil
+		}
+		if containerName == "core" && pod.Status.Phase == corev1.PodRunning && isPodReady(pod) {
+			hasReadyCorePod = true
+		}
+	}
+	return hasReadyCorePod, nil
 }

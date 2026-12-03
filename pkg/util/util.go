@@ -73,7 +73,6 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/remotecommand"
-	"k8s.io/client-go/util/retry"
 	apiregistration "k8s.io/kube-aggregator/pkg/apis/apiregistration/v1"
 	"k8s.io/utils/ptr"
 	cosiv1 "sigs.k8s.io/container-object-storage-interface-api/apis/objectstorage/v1alpha1"
@@ -2907,17 +2906,6 @@ func IsOwnedByNoobaa(ownerReferences []metav1.OwnerReference) bool {
 	return false
 }
 
-// HasNooBaaOwnerReference checks whether object has the specified NooBaa CR as an owner.
-// Match the UID as well as the name, kind, and API version so a recreated CR does not match.
-func HasNooBaaOwnerReference(object metav1.Object, noobaa *nbv1.NooBaa) bool {
-	for _, owner := range object.GetOwnerReferences() {
-		if owner.UID == noobaa.UID && owner.Name == noobaa.Name && owner.Kind == "NooBaa" && owner.APIVersion == nbv1.SchemeGroupVersion.String() {
-			return true
-		}
-	}
-	return false
-}
-
 // PrettyPrint the string array in multiple lines, if length greater than 1
 func PrettyPrint(key string, strArray []string) {
 	if len(strArray) > 1 {
@@ -3076,76 +3064,4 @@ func secretDataString(secret *corev1.Secret, key string) string {
 		return string(v)
 	}
 	return ""
-}
-
-// IsStatefulSetPVC identifies PVCs created for, mounted by, or owned by the StatefulSet.
-// It also includes PVCs left over from previous pods.
-func IsStatefulSetPVC(pvc metav1.Object, sts *appsv1.StatefulSet) bool {
-	// Include ownerless claims and old pod indexes, not only current replicas.
-	for _, claimTemplate := range sts.Spec.VolumeClaimTemplates {
-		pvcIndex, matches := strings.CutPrefix(pvc.GetName(), claimTemplate.Name+"-"+sts.Name+"-")
-		if matches {
-			// StatefulSet PVC names are <claim template>-<StatefulSet name>-<numeric pod index>.
-			// Check the index to avoid matching unrelated PVCs that only share the prefix.
-			if _, err := strconv.ParseUint(pvcIndex, 10, 32); err == nil {
-				return true
-			}
-		}
-	}
-	for _, volume := range sts.Spec.Template.Spec.Volumes {
-		if volume.PersistentVolumeClaim != nil && volume.PersistentVolumeClaim.ClaimName == pvc.GetName() {
-			return true
-		}
-	}
-	for _, owner := range pvc.GetOwnerReferences() {
-		if owner.UID == sts.UID {
-			return true
-		}
-		if owner.Kind != "Pod" || owner.APIVersion != "v1" {
-			continue
-		}
-		// StatefulSet pod names are <StatefulSet name>-<index>, such as noobaa-db-pg-0.
-		podIndex, matches := strings.CutPrefix(owner.Name, sts.Name+"-")
-		if matches {
-			if _, err := strconv.ParseUint(podIndex, 10, 32); err == nil {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// EnsureNooBaaPVCOwner adds the NooBaa CR as a PVC owner without changing existing owners.
-// It retries conflicting updates and returns false if the PVC is being deleted or was replaced.
-func EnsureNooBaaPVCOwner(ctx context.Context, pvcMetadata *metav1.PartialObjectMetadata, nb *nbv1.NooBaa) (bool, error) {
-	klient := KubeClient()
-	hasNooBaaOwner := false
-	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		pvc := &metav1.PartialObjectMetadata{}
-		pvc.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("PersistentVolumeClaim"))
-		if err := klient.Get(ctx, client.ObjectKeyFromObject(pvcMetadata), pvc); err != nil {
-			return err
-		}
-		if pvc.UID != pvcMetadata.UID || !pvc.DeletionTimestamp.IsZero() {
-			log.Warnf("skipping PVC owner update: PVC %s/%s is being deleted or was replaced", pvc.Namespace, pvc.Name)
-			return nil
-		}
-		if HasNooBaaOwnerReference(pvc, nb) {
-			hasNooBaaOwner = true
-			return nil
-		}
-		pvcBeforeOwnerUpdate := pvc.DeepCopy()
-		// Add the NooBaa owner while preserving existing owner references.
-		pvc.OwnerReferences = append(pvc.OwnerReferences, metav1.OwnerReference{
-			APIVersion: nbv1.SchemeGroupVersion.String(), Kind: "NooBaa", Name: nb.Name, UID: nb.UID,
-		})
-		// Reject the patch if the PVC changed; RetryOnConflict then re-reads it and retries.
-		patch := client.MergeFromWithOptions(pvcBeforeOwnerUpdate, client.MergeFromWithOptimisticLock{}) // MergeFromWithOptimisticLock{} adds a resource-version check
-		if err := klient.Patch(ctx, pvc, patch); err != nil {
-			return err
-		}
-		hasNooBaaOwner = HasNooBaaOwnerReference(pvc, nb)
-		return nil
-	})
-	return hasNooBaaOwner, err
 }
