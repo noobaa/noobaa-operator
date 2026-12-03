@@ -286,6 +286,79 @@ func TestGetBgWorkersResources(t *testing.T) {
 	}
 }
 
+func TestGetBgExecutorsResources(t *testing.T) {
+	explicit := profileResources("750m", "999m", "2Gi", "4Gi")
+
+	tests := []struct {
+		name     string
+		nb       *nbv1.NooBaa
+		expected corev1.ResourceRequirements
+	}{
+		{
+			name: "default profile",
+			nb: &nbv1.NooBaa{
+				Spec: nbv1.NooBaaSpec{
+					PerformanceProfile: nbv1.PerformanceProfileDefault,
+				},
+			},
+			expected: performanceProfiles[nbv1.PerformanceProfileDefault].bgExecutorsResources,
+		},
+		{
+			name: "mini-env profile",
+			nb: &nbv1.NooBaa{
+				Spec: nbv1.NooBaaSpec{
+					PerformanceProfile: nbv1.PerformanceProfileMiniEnv,
+				},
+			},
+			expected: performanceProfiles[nbv1.PerformanceProfileMiniEnv].bgExecutorsResources,
+		},
+		{
+			name: "dev-env profile",
+			nb: &nbv1.NooBaa{
+				Spec: nbv1.NooBaaSpec{
+					PerformanceProfile: nbv1.PerformanceProfileDevEnv,
+				},
+			},
+			expected: performanceProfiles[nbv1.PerformanceProfileDevEnv].bgExecutorsResources,
+		},
+		{
+			name: "mixed-workload profile",
+			nb: &nbv1.NooBaa{
+				Spec: nbv1.NooBaaSpec{
+					PerformanceProfile: nbv1.PerformanceProfileMixedWorkload,
+				},
+			},
+			expected: performanceProfiles[nbv1.PerformanceProfileMixedWorkload].bgExecutorsResources,
+		},
+		{
+			name: "small-objects profile",
+			nb: &nbv1.NooBaa{
+				Spec: nbv1.NooBaaSpec{
+					PerformanceProfile: nbv1.PerformanceProfileSmallObjects,
+				},
+			},
+			expected: performanceProfiles[nbv1.PerformanceProfileSmallObjects].bgExecutorsResources,
+		},
+		{
+			name: "explicit bg executors resources override profile",
+			nb: &nbv1.NooBaa{
+				Spec: nbv1.NooBaaSpec{
+					PerformanceProfile:  nbv1.PerformanceProfileMiniEnv,
+					BgExecutorsResources: &explicit,
+				},
+			},
+			expected: explicit,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := getBgExecutorsResources(tt.nb)
+			assertResourceRequirements(t, got, tt.expected)
+		})
+	}
+}
+
 func TestGetEndpointResources(t *testing.T) {
 	explicit := profileResources("3", "3", "3Gi", "3Gi")
 
@@ -618,6 +691,7 @@ func assertPerformanceProfile(t *testing.T, got, want performanceProfile) {
 	assertResourceRequirements(t, got.endpointResources, want.endpointResources)
 	assertResourceRequirements(t, got.pvPoolResources, want.pvPoolResources)
 	assertResourceRequirements(t, got.bgWorkersResources, want.bgWorkersResources)
+	assertResourceRequirements(t, got.bgExecutorsResources, want.bgExecutorsResources)
 	if got.endpointMinCount != want.endpointMinCount {
 		t.Errorf("endpointMinCount = %d, want %d", got.endpointMinCount, want.endpointMinCount)
 	}
@@ -660,64 +734,70 @@ func assertResourceList(t *testing.T, got, want corev1.ResourceList, listName st
 
 func TestProfileResourcesValues(t *testing.T) {
 	tests := []struct {
-		name      string
-		profile   nbv1.PerformanceProfileType
-		core      [4]string
-		log       [4]string
-		db        [4]string
-		endpoint  [4]string
-		pvPool    [4]string
-		bgWorkers [4]string
+		name        string
+		profile     nbv1.PerformanceProfileType
+		core        [4]string
+		log         [4]string
+		db          [4]string
+		endpoint    [4]string
+		pvPool      [4]string
+		bgWorkers   [4]string
+		bgExecutors [4]string
 	}{
 		{
-			name:      "default",
-			profile:   nbv1.PerformanceProfileDefault,
-			core:      [4]string{"500m", "999m", "1Gi", "4Gi"},
-			log:       [4]string{"200m", "200m", "500Mi", "500Mi"},
-			db:        [4]string{"999m", "999m", "2Gi", "2Gi"},
-			endpoint:  [4]string{"500m", "1999m", "1Gi", "3Gi"},
-			pvPool:    [4]string{"400m", "400m", "800Mi", "800Mi"},
-			bgWorkers: [4]string{"250m", "999m", "1Gi", "3Gi"},
+			name:        "default",
+			profile:     nbv1.PerformanceProfileDefault,
+			core:        [4]string{"500m", "999m", "1Gi", "4Gi"},
+			log:         [4]string{"200m", "200m", "500Mi", "500Mi"},
+			db:          [4]string{"999m", "999m", "2Gi", "2Gi"},
+			endpoint:    [4]string{"500m", "1999m", "1Gi", "3Gi"},
+			pvPool:      [4]string{"400m", "400m", "800Mi", "800Mi"},
+			bgWorkers:   [4]string{"250m", "999m", "1Gi", "3Gi"},
+			bgExecutors: [4]string{"100m", "999m", "500Mi", "3Gi"},
 		},
 		{
-			name:      "mixed-workload",
-			profile:   nbv1.PerformanceProfileMixedWorkload,
-			core:      [4]string{"999m", "1999m", "2Gi", "4Gi"},
-			log:       [4]string{"200m", "200m", "500Mi", "500Mi"},
-			db:        [4]string{"3999m", "3999m", "8Gi", "8Gi"},
-			endpoint:  [4]string{"1999m", "3999m", "2Gi", "4Gi"},
-			pvPool:    [4]string{"999m", "999m", "2Gi", "2Gi"},
-			bgWorkers: [4]string{"500m", "1999m", "1Gi", "3Gi"},
+			name:        "mixed-workload",
+			profile:     nbv1.PerformanceProfileMixedWorkload,
+			core:        [4]string{"999m", "1999m", "2Gi", "4Gi"},
+			log:         [4]string{"200m", "200m", "500Mi", "500Mi"},
+			db:          [4]string{"3999m", "3999m", "8Gi", "8Gi"},
+			endpoint:    [4]string{"1999m", "3999m", "2Gi", "4Gi"},
+			pvPool:      [4]string{"999m", "999m", "2Gi", "2Gi"},
+			bgWorkers:   [4]string{"500m", "1999m", "1Gi", "3Gi"},
+			bgExecutors: [4]string{"250m", "1999m", "1Gi", "3Gi"},
 		},
 		{
-			name:      "small-objects",
-			profile:   nbv1.PerformanceProfileSmallObjects,
-			core:      [4]string{"999m", "1999m", "2Gi", "6Gi"},
-			log:       [4]string{"200m", "200m", "500Mi", "500Mi"},
-			db:        [4]string{"5999m", "5999m", "16Gi", "16Gi"},
-			endpoint:  [4]string{"999m", "3999m", "2Gi", "4Gi"},
-			pvPool:    [4]string{"999m", "999m", "2Gi", "2Gi"},
-			bgWorkers: [4]string{"500m", "1999m", "1Gi", "3Gi"},
+			name:        "small-objects",
+			profile:     nbv1.PerformanceProfileSmallObjects,
+			core:        [4]string{"999m", "1999m", "2Gi", "6Gi"},
+			log:         [4]string{"200m", "200m", "500Mi", "500Mi"},
+			db:          [4]string{"5999m", "5999m", "16Gi", "16Gi"},
+			endpoint:    [4]string{"999m", "3999m", "2Gi", "4Gi"},
+			pvPool:      [4]string{"999m", "999m", "2Gi", "2Gi"},
+			bgWorkers:   [4]string{"500m", "1999m", "1Gi", "3Gi"},
+			bgExecutors: [4]string{"250m", "1999m", "1Gi", "3Gi"},
 		},
 		{
-			name:      "dev-env",
-			profile:   nbv1.PerformanceProfileDevEnv,
-			core:      [4]string{"500m", "500m", "1Gi", "1Gi"},
-			log:       [4]string{"200m", "200m", "500Mi", "500Mi"},
-			db:        [4]string{"999m", "999m", "2Gi", "2Gi"},
-			endpoint:  [4]string{"500m", "500m", "500Mi", "500Mi"},
-			pvPool:    [4]string{"500m", "500m", "500Mi", "500Mi"},
-			bgWorkers: [4]string{"250m", "500m", "500Mi", "1Gi"},
+			name:        "dev-env",
+			profile:     nbv1.PerformanceProfileDevEnv,
+			core:        [4]string{"500m", "500m", "1Gi", "1Gi"},
+			log:         [4]string{"200m", "200m", "500Mi", "500Mi"},
+			db:          [4]string{"999m", "999m", "2Gi", "2Gi"},
+			endpoint:    [4]string{"500m", "500m", "500Mi", "500Mi"},
+			pvPool:      [4]string{"500m", "500m", "500Mi", "500Mi"},
+			bgWorkers:   [4]string{"250m", "500m", "500Mi", "1Gi"},
+			bgExecutors: [4]string{"100m", "500m", "500Mi", "1Gi"},
 		},
 		{
-			name:      "mini-env",
-			profile:   nbv1.PerformanceProfileMiniEnv,
-			core:      [4]string{"100m", "100m", "1Gi", "1Gi"},
-			log:       [4]string{"50m", "50m", "200Mi", "200Mi"},
-			db:        [4]string{"100m", "100m", "500Mi", "500Mi"},
-			endpoint:  [4]string{"100m", "100m", "500Mi", "500Mi"},
-			pvPool:    [4]string{"100m", "100m", "400Mi", "400Mi"},
-			bgWorkers: [4]string{"100m", "100m", "500Mi", "1Gi"},
+			name:        "mini-env",
+			profile:     nbv1.PerformanceProfileMiniEnv,
+			core:        [4]string{"100m", "100m", "1Gi", "1Gi"},
+			log:         [4]string{"50m", "50m", "200Mi", "200Mi"},
+			db:          [4]string{"100m", "100m", "500Mi", "500Mi"},
+			endpoint:    [4]string{"100m", "100m", "500Mi", "500Mi"},
+			pvPool:      [4]string{"100m", "100m", "400Mi", "400Mi"},
+			bgWorkers:   [4]string{"100m", "100m", "500Mi", "1Gi"},
+			bgExecutors: [4]string{"100m", "100m", "500Mi", "1Gi"},
 		},
 	}
 
@@ -730,6 +810,7 @@ func TestProfileResourcesValues(t *testing.T) {
 			assertResourceQuantity(t, profile.endpointResources, tt.endpoint)
 			assertResourceQuantity(t, profile.pvPoolResources, tt.pvPool)
 			assertResourceQuantity(t, profile.bgWorkersResources, tt.bgWorkers)
+			assertResourceQuantity(t, profile.bgExecutorsResources, tt.bgExecutors)
 		})
 	}
 }
@@ -769,6 +850,8 @@ func TestPerformanceProfiles_GuaranteedCPUNotWholeInteger(t *testing.T) {
 				{"db", profile.dbResources},
 				{"endpoint", profile.endpointResources},
 				{"pvPool", profile.pvPoolResources},
+				{"bgWorkers", profile.bgWorkersResources},
+				{"bgExecutors", profile.bgExecutorsResources},
 			} {
 				cpuReq := component.resources.Requests[corev1.ResourceCPU]
 				cpuLim := component.resources.Limits[corev1.ResourceCPU]
