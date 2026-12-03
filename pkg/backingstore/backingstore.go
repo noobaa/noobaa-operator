@@ -1258,18 +1258,33 @@ func MapSecretToBackingStores(secret types.NamespacedName) []reconcile.Request {
 // MapNoobaaToBackingStores returns a list of backingstores that are inside Noobaa system
 // used by backingstore_controller to watch Noobaa CR changes
 func MapNoobaaToBackingStores(noobaa types.NamespacedName) []reconcile.Request {
+	return mapBackingStores(noobaa.Namespace, "")
+}
+
+// MapConfigMapToBackingStores enqueues pv-pool BackingStores when their agent configuration changes.
+func MapConfigMapToBackingStores(configMap types.NamespacedName) []reconcile.Request {
+	if configMap.Name != util.CoreAppConfigMapName {
+		return nil
+	}
+	return mapBackingStores(configMap.Namespace, nbv1.StoreTypePVPool)
+}
+
+func mapBackingStores(namespace string, storeType nbv1.StoreType) []reconcile.Request {
 	log := util.Logger()
 	bsList := &nbv1.BackingStoreList{
 		TypeMeta: metav1.TypeMeta{Kind: "BackingStoreList"},
 	}
-	if !util.KubeList(bsList, &client.ListOptions{Namespace: noobaa.Namespace}) {
-		log.Infof("Could not found backingStores in namespace %q, while trying to find Backingstore that inside %s Noobaa system", noobaa.Namespace, noobaa.Name)
+	if !util.KubeList(bsList, client.InNamespace(namespace)) {
+		log.Infof("Could not list BackingStores in namespace %q", namespace)
 		return nil
 	}
 
 	reqs := []reconcile.Request{}
 
 	for _, bs := range bsList.Items {
+		if storeType != "" && bs.Spec.Type != storeType {
+			continue
+		}
 		reqs = append(reqs, reconcile.Request{
 			NamespacedName: types.NamespacedName{
 				Name:      bs.Name,
