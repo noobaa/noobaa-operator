@@ -353,6 +353,14 @@ func SetKubeClientForTest(c client.Client) client.Client {
 	return prev
 }
 
+// SetKubeConfigForTest replaces the process-wide rest.Config used by KubeConfig.
+// It returns the previous config so the caller can restore it.
+func SetKubeConfigForTest(c *rest.Config) *rest.Config {
+	prev := lazyConfig
+	lazyConfig = c
+	return prev
+}
+
 // KubeClient resturns a controller-runtime client
 // We use a lazy mapper and a specialized implementation of fast mapper
 // in order to avoid lags when running a CLI client to a far away cluster.
@@ -2117,6 +2125,60 @@ func IsRemoteObcAnnotation(annotations map[string]string) bool {
 		annotationBoolVal = strings.ToLower(annotationValue) == trueStr
 	}
 	return annotationBoolVal
+}
+
+// N2NTLSDisabledEnv is the env variable read by noobaa-core (config.N2N_TLS_DISABLED)
+// to run node-to-node (N2N) traffic without TLS. noobaa-core enables it only for the exact value "true".
+const N2NTLSDisabledEnv = "N2N_TLS_DISABLED"
+
+// IsN2NTLSDisabled returns true when the noobaa.io/disable_n2n_tls annotation is set to "true"
+// (case-insensitive) in the given annotations map. Any other value, or no annotation, returns false.
+func IsN2NTLSDisabled(annotations map[string]string) bool {
+	val, exists := GetAnnotationValue(annotations, nbv1.DisableN2NTLS)
+	return exists && strings.ToLower(val) == trueStr
+}
+
+// HasDesiredN2NTLSEnv reports whether env matches the desired N2N_TLS_DISABLED shape:
+// zero matching entries when disabled is false, or exactly one literal "true" entry
+// (without ValueFrom) when disabled is true.
+func HasDesiredN2NTLSEnv(env []corev1.EnvVar, disabled bool) bool {
+	matches := 0
+	literalTrue := false
+	for _, e := range env {
+		if e.Name != N2NTLSDisabledEnv {
+			continue
+		}
+		matches++
+		if e.ValueFrom == nil && e.Value == trueStr {
+			literalTrue = true
+		}
+	}
+	if !disabled {
+		return matches == 0
+	}
+	return matches == 1 && literalTrue
+}
+
+// SetN2NTLSDisabledEnv normalizes N2N_TLS_DISABLED in env to a single literal "true" entry
+// (without ValueFrom) when disabled is true, or removes all matching entries otherwise,
+// preserving unrelated entries in order.
+func SetN2NTLSDisabledEnv(env *[]corev1.EnvVar, disabled bool) {
+	filtered := (*env)[:0]
+	updated := false
+	for _, e := range *env {
+		if e.Name != N2NTLSDisabledEnv {
+			filtered = append(filtered, e)
+			continue
+		}
+		if disabled && !updated {
+			filtered = append(filtered, corev1.EnvVar{Name: N2NTLSDisabledEnv, Value: trueStr})
+			updated = true
+		}
+	}
+	if disabled && !updated {
+		filtered = append(filtered, corev1.EnvVar{Name: N2NTLSDisabledEnv, Value: trueStr})
+	}
+	*env = filtered
 }
 
 // ReflectEnvVariable will add, update or remove an env variable base on the existence and value of an

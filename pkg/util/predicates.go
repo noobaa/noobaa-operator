@@ -2,6 +2,7 @@ package util
 
 import (
 	"reflect"
+	"strings"
 
 	"github.com/sirupsen/logrus"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -71,6 +72,38 @@ func (p FinalizersChangedPredicate) Update(e event.UpdateEvent) bool {
 	return e.ObjectOld != nil &&
 		e.ObjectNew != nil &&
 		!reflect.DeepEqual(e.ObjectOld.GetFinalizers(), e.ObjectNew.GetFinalizers())
+}
+
+// AnnotationPrefixChangedPredicate will only allow update events that added, removed or changed
+// the value of an annotation whose key starts with Prefix (e.g. "noobaa.io/").
+// Like the other *ChangedPredicate types, it embeds predicate.Funcs so Create/Delete/Generic
+// events are allowed (predicate.Funcs returns true when no func is set).
+type AnnotationPrefixChangedPredicate struct {
+	predicate.Funcs
+	Prefix string
+}
+
+// Update implements the update event trap for AnnotationPrefixChangedPredicate
+func (p AnnotationPrefixChangedPredicate) Update(e event.UpdateEvent) bool {
+	if e.ObjectOld == nil || e.ObjectNew == nil {
+		return false
+	}
+	return !reflect.DeepEqual(
+		filterMapByKeyPrefix(e.ObjectOld.GetAnnotations(), p.Prefix),
+		filterMapByKeyPrefix(e.ObjectNew.GetAnnotations(), p.Prefix),
+	)
+}
+
+// filterMapByKeyPrefix returns a new map with only the entries whose key starts with prefix.
+// It always returns a non-nil map so nil and empty inputs compare as equal.
+func filterMapByKeyPrefix(m map[string]string, prefix string) map[string]string {
+	filtered := map[string]string{}
+	for k, v := range m {
+		if strings.HasPrefix(k, prefix) {
+			filtered[k] = v
+		}
+	}
+	return filtered
 }
 
 // FilterForOwner will only allow events that owned by noobaa
