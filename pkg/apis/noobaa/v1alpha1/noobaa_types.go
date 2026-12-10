@@ -897,6 +897,12 @@ const (
 	// When set to "true", the operator exposes the tables Service and Route and sets
 	// CONFIG_JS_S3_TABLES_ENABLED=true on both the core statefulset and the endpoint deployment.
 	EnableS3TablesDevPreview = "noobaa.io/enable_s3_tables_dev_preview"
+
+	// DisableN2NTLS is the Annotation name for disabling TLS on node-to-node (N2N) traffic.
+	// This is a testing/development knob only and is not intended for production use.
+	// When set to "true", the operator sets N2N_TLS_DISABLED=true on the core, endpoint,
+	// bg-workers and bg-executors containers and on PV-pool agent pods.
+	DisableN2NTLS = "noobaa.io/disable_n2n_tls"
 )
 
 // DBTypes is a string enum type for specify the types of DB that are supported.

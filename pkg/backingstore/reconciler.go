@@ -1261,6 +1261,10 @@ func (r *Reconciler) needUpdate(pod *corev1.Pod) bool {
 		}
 	}
 
+	if r.needUpdateN2NTLS(c) {
+		return true
+	}
+
 	if c.Image != r.NooBaa.Status.ActualImage {
 		r.Logger.Warnf("Change in Image detected: current image(%v) noobaa image(%v)", c.Image, r.NooBaa.Status.ActualImage)
 		return true
@@ -1365,6 +1369,26 @@ func (r *Reconciler) isPodinNoobaa(pod *corev1.Pod) bool {
 	return false
 }
 
+// setDesiredN2NTLSEnv sets N2N_TLS_DISABLED on the agent container from the noobaa.io/disable_n2n_tls
+// annotation on the NooBaa CR. Agents take part in N2N traffic, so they must use the same
+// setting as the core and endpoints.
+func (r *Reconciler) setDesiredN2NTLSEnv(c *corev1.Container) {
+	util.SetN2NTLSDisabledEnv(&c.Env, util.IsN2NTLSDisabled(r.NooBaa.Annotations))
+}
+
+// needUpdateN2NTLS returns true when the agent container's N2N_TLS_DISABLED entries do not
+// match the desired shape for the noobaa.io/disable_n2n_tls annotation on the NooBaa CR:
+// no entry when unset/false, or a single literal "true" entry when set. Existing pods without
+// the env var therefore do not restart while the annotation is absent.
+func (r *Reconciler) needUpdateN2NTLS(c *corev1.Container) bool {
+	desiredDisabled := util.IsN2NTLSDisabled(r.NooBaa.Annotations)
+	if !util.HasDesiredN2NTLSEnv(c.Env, desiredDisabled) {
+		r.Logger.Warnf("Change in %s detected: desiredDisabled(%v)", util.N2NTLSDisabledEnv, desiredDisabled)
+		return true
+	}
+	return false
+}
+
 func (r *Reconciler) updatePodTemplate() error {
 	log := r.Logger.WithField("func", "updatePodTemplate")
 	c := &r.PodAgentTemplate.Spec.Containers[0]
@@ -1381,6 +1405,7 @@ func (r *Reconciler) updatePodTemplate() error {
 	util.ReflectEnvVariable(&c.Env, "HTTP_PROXY")
 	util.ReflectEnvVariable(&c.Env, "HTTPS_PROXY")
 	util.ReflectEnvVariable(&c.Env, "NO_PROXY")
+	r.setDesiredN2NTLSEnv(c)
 
 	c.Image = r.NooBaa.Status.ActualImage
 	if r.NooBaa.Spec.ImagePullSecret == nil {

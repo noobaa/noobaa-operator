@@ -81,6 +81,7 @@ func Add(mgr manager.Manager) error {
 		predicate.GenerationChangedPredicate{},
 		util.LabelsChangedPredicate{},
 		util.FinalizersChangedPredicate{},
+		util.AnnotationPrefixChangedPredicate{Prefix: "noobaa.io/"},
 	)
 
 	// Watch for changes on resources to trigger reconcile

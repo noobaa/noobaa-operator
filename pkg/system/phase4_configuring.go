@@ -299,6 +299,16 @@ func (r *Reconciler) SetDesiredSecretEndpoints() error {
 	return nil
 }
 
+// setDesiredJoinedEndpointEnv sets the annotation-driven env of a joined endpoint container.
+// Joined endpoints have no core env to sync (setDesiredCoreEnv is skipped), but they
+// still serve the TABLES listener and take part in N2N traffic, so they must honor the
+// S3 Tables and N2N TLS annotations on this NooBaa CR - including clearing a stale value
+// when an annotation is removed.
+func (r *Reconciler) setDesiredJoinedEndpointEnv(c *corev1.Container) {
+	r.setDesiredS3TablesEnv(c)
+	r.setDesiredN2NTLSEnv(c)
+}
+
 // SetDesiredDeploymentEndpoint updates the endpoint deployment as desired for reconciling
 func (r *Reconciler) SetDesiredDeploymentEndpoint() error {
 	r.DeploymentEndpoint.Spec.Selector.MatchLabels["noobaa-s3"] = r.Request.Name
@@ -380,10 +390,7 @@ func (r *Reconciler) SetDesiredDeploymentEndpoint() error {
 				syslogBaseAddr = fmt.Sprintf(`udp://%s.%s.svc`, r.ServiceSyslog.Name, r.Request.Namespace)
 				r.setDesiredCoreEnv(c)
 			} else {
-				// Joined endpoints have no core env to sync (setDesiredCoreEnv is skipped), but they
-				// still serve the TABLES listener, so they must honor the S3 Tables feature flag from
-				// the annotation on this NooBaa CR - including clearing a stale flag when it is removed.
-				r.setDesiredS3TablesEnv(c)
+				r.setDesiredJoinedEndpointEnv(c)
 			}
 
 			for j := range c.Env {
