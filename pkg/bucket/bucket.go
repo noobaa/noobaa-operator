@@ -286,15 +286,18 @@ func RunUpdate(cmd *cobra.Command, args []string) {
 		if err != nil {
 			log.Fatalf(`❌ Could not update bucket %q: %s`, bucketName, err)
 		}
-		quota, err := mergeQuotaForUpdate(bucketInfo.Quota, bucketName, maxSize, maxObjects)
+		quota, err := mergeQuotaForUpdate(bucketInfo.Quota, bucketName, maxSize, maxObjects, requestedMode)
 		if err != nil {
 			log.Fatalf(`❌ Could not update bucket "%q" quota validation failed %q`, bucketName, err)
 		}
+		// --strict-quota alone already set mode and omitted size and quantity.
 		// Both limits cleared removes the quota. Do not reapply a preserved strict mode.
-		// An explicit --strict-quota still requires a limit.
-		if quota.Size != nil || quota.Quantity != nil || requestedMode == nb.QuotaModeStrict {
-			if err = applyQuotaMode(&quota, quotaMode); err != nil {
-				log.Fatalf(`❌ Could not update bucket "%q" quota validation failed %q`, bucketName, err)
+		// An explicit --strict-quota with a limit still requires that limit.
+		if requestedMode != nb.QuotaModeStrict || maxSize != "" || maxObjects != "" {
+			if quota.Size != nil || quota.Quantity != nil || requestedMode == nb.QuotaModeStrict {
+				if err = applyQuotaMode(&quota, quotaMode); err != nil {
+					log.Fatalf(`❌ Could not update bucket "%q" quota validation failed %q`, bucketName, err)
+				}
 			}
 		}
 		if err := nb.ValidateQuotaAgainstBucketUsage(&bucketInfo, &quota); err != nil {
@@ -460,7 +463,11 @@ func prepareQuotaConfig(bucketName string, maxSize string, maxObjects string) (n
 }
 
 // mergeQuotaForUpdate applies CLI quota flags on top of the quota returned by read_bucket.
-func mergeQuotaForUpdate(existing *nb.QuotaConfig, bucketName string, maxSize string, maxObjects string) (mergedQuota nb.QuotaConfig, err error) {
+// requestedMode strict with neither limit omits size and quantity and keeps mode strict.
+func mergeQuotaForUpdate(existing *nb.QuotaConfig, bucketName string, maxSize string, maxObjects string, requestedMode string) (mergedQuota nb.QuotaConfig, err error) {
+	if requestedMode == nb.QuotaModeStrict && maxSize == "" && maxObjects == "" {
+		return nb.QuotaConfig{Mode: nb.QuotaModeStrict}, nil
+	}
 	if err := util.ValidateQuotaConfig(bucketName, maxSize, maxObjects); err != nil {
 		return mergedQuota, err
 	}
