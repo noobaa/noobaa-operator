@@ -663,6 +663,78 @@ func (r *Reconciler) setDesiredEndpointMounts(podSpec *corev1.PodSpec, container
 
 	r.setDesiredRootMasterKeyMounts(podSpec, container)
 
+	r.setDesiredNSFSMounts(podSpec, container, namespaceStoreList)
+
+	for _, notifSecret := range r.NooBaa.Spec.BucketNotifications.Connections {
+		secretVolumeMounts := []corev1.VolumeMount{{
+			Name:      notifSecret.Name,
+			MountPath: "/etc/notif_connect/" + notifSecret.Name,
+			ReadOnly:  true,
+		}}
+		util.MergeVolumeMountList(&container.VolumeMounts, &secretVolumeMounts)
+
+		secretVolumes := []corev1.Volume{{
+			Name: notifSecret.Name,
+			VolumeSource: corev1.VolumeSource{
+				Secret: &corev1.SecretVolumeSource{
+					SecretName: notifSecret.Name,
+				},
+			},
+		}}
+		util.MergeVolumeList(&podSpec.Volumes, &secretVolumes)
+	}
+
+	if r.shouldReconcileCNPGCluster() {
+		dbSecretVolumes := []corev1.Volume{{
+			Name: r.CNPGCluster.Name,
+			VolumeSource: corev1.VolumeSource{
+				Secret: &corev1.SecretVolumeSource{
+					SecretName: r.getClusterSecretName(),
+				},
+			},
+		}}
+		util.MergeVolumeList(&podSpec.Volumes, &dbSecretVolumes)
+	} else if r.NooBaa.Spec.ExternalPgSecret != nil {
+		externalPgVolumes := []corev1.Volume{{
+			Name: r.NooBaa.Spec.ExternalPgSecret.Name,
+			VolumeSource: corev1.VolumeSource{
+				Secret: &corev1.SecretVolumeSource{
+					SecretName: r.NooBaa.Spec.ExternalPgSecret.Name,
+				},
+			},
+		}}
+		util.MergeVolumeList(&podSpec.Volumes, &externalPgVolumes)
+	}
+
+	// Mount OIDC configuration secret if it exists
+	if util.KubeCheckQuiet(r.SecretOIDCKeyCloakConfig) {
+		optionalTrue := true
+		oidcConfigVolumes := []corev1.Volume{{
+			Name: r.SecretOIDCKeyCloakConfig.Name,
+			VolumeSource: corev1.VolumeSource{
+				Secret: &corev1.SecretVolumeSource{
+					SecretName: r.SecretOIDCKeyCloakConfig.Name,
+					Optional:   &optionalTrue,
+				},
+			},
+		}}
+		util.MergeVolumeList(&podSpec.Volumes, &oidcConfigVolumes)
+
+		oidcConfigVolumeMounts := []corev1.VolumeMount{{
+			Name:      r.SecretOIDCKeyCloakConfig.Name,
+			MountPath: "/etc/noobaa-server/oidc/keycloak_config",
+			ReadOnly:  true,
+		}}
+		util.MergeVolumeMountList(&container.VolumeMounts, &oidcConfigVolumeMounts)
+	}
+
+	return nil
+}
+
+// setDesiredNSFSMounts mounts the PVC of every valid NSFS namespacestore on the container and
+// sets the NSFS_NSR_<name> env that tells the process the namespace resource is mounted on it.
+// Shared by the endpoint and the bg executors, which both serve S3 requests on NSFS buckets.
+func (r *Reconciler) setDesiredNSFSMounts(podSpec *corev1.PodSpec, container *corev1.Container, namespaceStoreList *nbv1.NamespaceStoreList) {
 	for _, nsStore := range namespaceStoreList.Items {
 		// Since namespacestore is able to get a rejected state on runtime errors,
 		// we want to skip namespacestores with invalid configuration only.
@@ -731,71 +803,6 @@ func (r *Reconciler) setDesiredEndpointMounts(podSpec *corev1.PodSpec, container
 			util.MergeEnvArrays(&container.Env, &[]corev1.EnvVar{envVar})
 		}
 	}
-
-	for _, notifSecret := range r.NooBaa.Spec.BucketNotifications.Connections {
-		secretVolumeMounts := []corev1.VolumeMount{{
-			Name:      notifSecret.Name,
-			MountPath: "/etc/notif_connect/" + notifSecret.Name,
-			ReadOnly:  true,
-		}}
-		util.MergeVolumeMountList(&container.VolumeMounts, &secretVolumeMounts)
-
-		secretVolumes := []corev1.Volume{{
-			Name: notifSecret.Name,
-			VolumeSource: corev1.VolumeSource{
-				Secret: &corev1.SecretVolumeSource{
-					SecretName: notifSecret.Name,
-				},
-			},
-		}}
-		util.MergeVolumeList(&podSpec.Volumes, &secretVolumes)
-	}
-
-	if r.shouldReconcileCNPGCluster() {
-		dbSecretVolumes := []corev1.Volume{{
-			Name: r.CNPGCluster.Name,
-			VolumeSource: corev1.VolumeSource{
-				Secret: &corev1.SecretVolumeSource{
-					SecretName: r.getClusterSecretName(),
-				},
-			},
-		}}
-		util.MergeVolumeList(&podSpec.Volumes, &dbSecretVolumes)
-	} else if r.NooBaa.Spec.ExternalPgSecret != nil {
-		externalPgVolumes := []corev1.Volume{{
-			Name: r.NooBaa.Spec.ExternalPgSecret.Name,
-			VolumeSource: corev1.VolumeSource{
-				Secret: &corev1.SecretVolumeSource{
-					SecretName: r.NooBaa.Spec.ExternalPgSecret.Name,
-				},
-			},
-		}}
-		util.MergeVolumeList(&podSpec.Volumes, &externalPgVolumes)
-	}
-
-	// Mount OIDC configuration secret if it exists
-	if util.KubeCheckQuiet(r.SecretOIDCKeyCloakConfig) {
-		optionalTrue := true
-		oidcConfigVolumes := []corev1.Volume{{
-			Name: r.SecretOIDCKeyCloakConfig.Name,
-			VolumeSource: corev1.VolumeSource{
-				Secret: &corev1.SecretVolumeSource{
-					SecretName: r.SecretOIDCKeyCloakConfig.Name,
-					Optional:   &optionalTrue,
-				},
-			},
-		}}
-		util.MergeVolumeList(&podSpec.Volumes, &oidcConfigVolumes)
-
-		oidcConfigVolumeMounts := []corev1.VolumeMount{{
-			Name:      r.SecretOIDCKeyCloakConfig.Name,
-			MountPath: "/etc/noobaa-server/oidc/keycloak_config",
-			ReadOnly:  true,
-		}}
-		util.MergeVolumeMountList(&container.VolumeMounts, &oidcConfigVolumeMounts)
-	}
-
-	return nil
 }
 
 // Duplicate code from validation.go namespacetore pkg.

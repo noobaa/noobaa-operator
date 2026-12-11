@@ -5,10 +5,12 @@ import (
 
 	nbv1 "github.com/noobaa/noobaa-operator/v5/pkg/apis/noobaa/v1alpha1"
 	"github.com/noobaa/noobaa-operator/v5/pkg/nb"
+	"github.com/noobaa/noobaa-operator/v5/pkg/options"
 	"github.com/noobaa/noobaa-operator/v5/pkg/util"
 	secv1 "github.com/openshift/api/security/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // SetDesiredBgExecutorsApp updates the BG executors Deployment as desired for reconciling.
@@ -229,6 +231,18 @@ func (r *Reconciler) SetDesiredBgExecutorsApp() error {
 		}
 	}
 
+	// NSFS buckets can be replication endpoints, and the in-process S3 handler opens their paths,
+	// so the executor mounts the NSFS namespacestore PVCs and gets NSFS_NSR_* like an endpoint.
+	namespaceStoreList := &nbv1.NamespaceStoreList{}
+	if !util.KubeList(namespaceStoreList, client.InNamespace(options.Namespace)) {
+		return fmt.Errorf("Error: Cant list namespacestores")
+	}
+	for i := range podSpec.Containers {
+		if podSpec.Containers[i].Name == "bg-executors" {
+			r.setDesiredNSFSMounts(podSpec, &podSpec.Containers[i], namespaceStoreList)
+		}
+	}
+
 	if r.NooBaa.Spec.ImagePullSecret == nil {
 		podSpec.ImagePullSecrets =
 			[]corev1.LocalObjectReference{}
@@ -252,6 +266,7 @@ func (r *Reconciler) SetDesiredBgExecutorsApp() error {
 func (r *Reconciler) setDesiredBgExecutorsEnv(c *corev1.Container) {
 	mgmtBaseAddr := fmt.Sprintf(`wss://%s.%s.svc`, r.ServiceMgmt.Name, r.Request.Namespace)
 	s3BaseAddr := fmt.Sprintf(`wss://%s.%s.svc`, r.ServiceS3.Name, r.Request.Namespace)
+	syslogBaseAddr := fmt.Sprintf(`udp://%s.%s.svc`, r.ServiceSyslog.Name, r.Request.Namespace)
 
 	for j := range c.Env {
 		switch c.Env[j].Name {
@@ -264,7 +279,12 @@ func (r *Reconciler) setDesiredBgExecutorsEnv(c *corev1.Container) {
 		case "HOSTED_AGENTS_ADDR":
 			port := nb.FindPortByName(r.ServiceMgmt, "hosted-agents-https")
 			c.Env[j].Value = fmt.Sprintf(`%s:%d`, mgmtBaseAddr, port.Port)
+		case "SYSLOG_ADDR":
+			port := nb.FindPortByName(r.ServiceSyslog, "syslog")
+			c.Env[j].Value = fmt.Sprintf(`%s:%d`, syslogBaseAddr, port.Port)
 		case "MD_ADDR":
+			// Fallback when LOCAL_MD_SERVER is not "true": md calls go to an endpoint pod. With
+			// LOCAL_MD_SERVER=true the executor serves md in-process (fcall) and ignores this.
 			port := nb.FindPortByName(r.ServiceS3, "md-https")
 			c.Env[j].Value = fmt.Sprintf(`%s:%d`, s3BaseAddr, port.Port)
 		case "BG_ADDR":
