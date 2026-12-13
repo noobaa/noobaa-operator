@@ -244,9 +244,9 @@ During CLI installs and upgrades, NooBaa automatically detects OpenShift by chec
 
 With `runAsUser`/`runAsGroup` removed, OpenShift injects a UID from the namespace range. On Kubernetes, the upstream security context is kept. Generated OLM CSVs always apply the same adjustments without requiring a cluster connection.
 
-### Legacy DB StatefulSet cleanup
+### Legacy DB StatefulSet cleanup (6.1 and later)
 
-After migration to CNPG, the operator removes the old DB StatefulSet once it is scaled down, CNPG is healthy, and NooBaa components are configured to use it.
+Migration to CNPG scales down the old DB StatefulSet and leaves it in place. Starting with version 6.1, the operator removes this leftover StatefulSet once it has zero replicas, CNPG is healthy, and NooBaa components are configured to use CNPG.
 
 If these conditions are not met, cleanup is skipped and an event is emitted when the skip reason changes. Cleanup does not block normal reconciliation.
 
