@@ -40,6 +40,31 @@ func (r *Reconciler) removeStandaloneDB() error {
 	if !sts.DeletionTimestamp.IsZero() {
 		return nil
 	}
+	if err := r.checkStandaloneDBRemovalPreconditions(sts); err != nil {
+		return err
+	}
+
+	// Preconditions prevent deleting a replacement or a StatefulSet scaled up since the replica check.
+	// PVC retention policy is intentionally not guarded.
+	if err := r.Client.Delete(r.Ctx, sts, client.Preconditions{UID: &sts.UID, ResourceVersion: &sts.ResourceVersion}); err != nil {
+		if errors.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("cannot delete standalone DB StatefulSet %s: %w", key, err)
+	}
+	r.Logger.Infof("deleted standalone DB StatefulSet %s", key)
+	if r.Recorder != nil {
+		r.Recorder.Eventf(r.NooBaa, nil, corev1.EventTypeNormal,
+			"StandaloneDBDeleted", "CleanupStandaloneDB",
+			"Deleted legacy DB StatefulSet %s after verifying CNPG is active. You can manually delete the old StatefulSet PVCs if they are no longer needed. PVC retention policy was left unchanged.", key)
+	}
+	return nil
+}
+
+// checkStandaloneDBRemovalPreconditions verifies that the legacy DB is scaled down,
+// CNPG is healthy, and NooBaa clients are configured to use CNPG.
+func (r *Reconciler) checkStandaloneDBRemovalPreconditions(sts *appsv1.StatefulSet) error {
+	key := client.ObjectKeyFromObject(sts)
 	if !metav1.IsControlledBy(sts, r.NooBaa) {
 		return fmt.Errorf("keeping standalone DB StatefulSet %s: it is not controlled by this NooBaa", key)
 	}
@@ -99,20 +124,6 @@ func (r *Reconciler) removeStandaloneDB() error {
 		return fmt.Errorf("keeping standalone DB StatefulSet %s: waiting for DB client pods to use CNPG and a core pod to be Ready", key)
 	}
 
-	// Preconditions prevent deleting a replacement or a StatefulSet scaled up since the replica check.
-	// PVC retention policy is intentionally not guarded.
-	if err := r.Client.Delete(r.Ctx, sts, client.Preconditions{UID: &sts.UID, ResourceVersion: &sts.ResourceVersion}); err != nil {
-		if errors.IsNotFound(err) {
-			return nil
-		}
-		return fmt.Errorf("cannot delete standalone DB StatefulSet %s: %w", key, err)
-	}
-	r.Logger.Infof("deleted standalone DB StatefulSet %s", key)
-	if r.Recorder != nil {
-		r.Recorder.Eventf(r.NooBaa, nil, corev1.EventTypeNormal,
-			"StandaloneDBDeleted", "CleanupStandaloneDB",
-			"Deleted legacy DB StatefulSet %s after verifying CNPG is active. You can manually delete the old StatefulSet PVCs if they are no longer needed. PVC retention policy was left unchanged.", key)
-	}
 	return nil
 }
 
