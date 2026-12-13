@@ -246,7 +246,7 @@ With `runAsUser`/`runAsGroup` removed, OpenShift injects a UID from the namespac
 
 ### Legacy DB StatefulSet cleanup (6.1 and later)
 
-Migration to CNPG scales down the old DB StatefulSet and leaves it in place. Starting with version 6.1, the operator removes this leftover StatefulSet once it has zero replicas, CNPG is healthy, and NooBaa components are configured to use CNPG.
+Migration to CNPG scales down the old DB StatefulSet and leaves it in place. Starting with version 6.1, the operator removes this leftover StatefulSet once it has zero replicas, CNPG is healthy, and NooBaa components are configured to use CNPG. NooBaa must also report that it is ready, with ready core and endpoint workloads.
 
 If these conditions are not met, cleanup is skipped and an event is emitted when the skip reason changes. Cleanup does not block normal reconciliation.
 

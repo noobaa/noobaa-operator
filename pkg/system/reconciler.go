@@ -725,9 +725,6 @@ func (r *Reconciler) ReconcilePhases() error {
 	if err := r.ReconcilePhaseVerifying(); err != nil {
 		return err
 	}
-	// Report cleanup guards even when a later phase returns early (for example,
-	// while CNPG is unavailable). Cleanup errors never affect phase status.
-	defer r.cleanupStandaloneDB()
 	if err := r.ReconcilePhaseCreating(); err != nil {
 		return err
 	}
@@ -737,6 +734,8 @@ func (r *Reconciler) ReconcilePhases() error {
 	if err := r.ReconcilePhaseConfiguring(); err != nil {
 		return err
 	}
+	// Attempt cleanup only after all reconciliation phases succeed.
+	r.cleanupStandaloneDB()
 	r.PrintMemUsage("Finishing")
 	return nil
 }

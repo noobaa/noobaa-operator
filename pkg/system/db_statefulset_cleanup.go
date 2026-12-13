@@ -124,6 +124,41 @@ func (r *Reconciler) checkStandaloneDBRemovalPreconditions(sts *appsv1.StatefulS
 		return fmt.Errorf("keeping standalone DB StatefulSet %s: waiting for DB client pods to use CNPG and a core pod to be Ready", key)
 	}
 
+	return r.checkNooBaaHealthForDBCleanup(core, endpoint)
+}
+
+// checkNooBaaHealthForDBCleanup requires core and endpoint controllers to have observed
+// their latest specs, core to have its desired ready replicas, and endpoints to have
+// their desired updated, ready and available replicas. Neither workload may be
+// terminating or scaled to zero. The NooBaa API must also respond with READY.
+// The API reports initialization state, so READY alone does not confirm workload
+// health; it can still be returned while pods are unavailable or a rollout is incomplete.
+func (r *Reconciler) checkNooBaaHealthForDBCleanup(core *appsv1.StatefulSet, endpoint *appsv1.Deployment) error {
+	coreReplicas := int32(1)
+	if core.Spec.Replicas != nil {
+		coreReplicas = *core.Spec.Replicas
+	}
+	if !core.DeletionTimestamp.IsZero() || core.Status.ObservedGeneration < core.Generation || coreReplicas < 1 || core.Status.ReadyReplicas < coreReplicas {
+		return fmt.Errorf("keeping standalone DB StatefulSet: core has not reached its desired ready replicas")
+	}
+	endpointReplicas := int32(1)
+	if endpoint.Spec.Replicas != nil {
+		endpointReplicas = *endpoint.Spec.Replicas
+	}
+	if !endpoint.DeletionTimestamp.IsZero() || endpoint.Status.ObservedGeneration < endpoint.Generation || endpointReplicas < 1 ||
+		endpoint.Status.UpdatedReplicas < endpointReplicas || endpoint.Status.ReadyReplicas < endpointReplicas || endpoint.Status.AvailableReplicas < endpointReplicas {
+		return fmt.Errorf("keeping standalone DB StatefulSet: endpoints have not reached their desired updated, ready and available replicas")
+	}
+	if r.NBClient == nil {
+		return fmt.Errorf("keeping standalone DB StatefulSet: NooBaa API client is unavailable")
+	}
+	status, err := r.NBClient.ReadSystemStatusAPI()
+	if err != nil {
+		return fmt.Errorf("cannot check NooBaa system readiness: %w", err)
+	}
+	if status.State != "READY" {
+		return fmt.Errorf("keeping standalone DB StatefulSet: NooBaa system state is %q, expected READY", status.State)
+	}
 	return nil
 }
 
