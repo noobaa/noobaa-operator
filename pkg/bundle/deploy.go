@@ -1,6 +1,6 @@
 package bundle
 
-const Version = "6.0.0"
+const Version = "6.1.0"
 
 const Sha256_deploy_cluster_role_yaml = "9a425ed6485561b76f904eb28c93badcc153a8229b86f3f74b3be0b0c4270cb3"
 
