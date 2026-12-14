@@ -27,7 +27,7 @@ require (
 	github.com/kedacore/keda/v2 v2.7.0
 	github.com/kube-object-storage/lib-bucket-provisioner v0.0.0-20221122204822-d1a8c34382f1
 	github.com/libopenstorage/secrets v0.0.0-20260901190741-925417d11ff0
-	github.com/marstr/randname v0.0.0-20181206212954-d5b0f288ab8c
+	github.com/marstr/randname v0.2.1
 	github.com/onsi/ginkgo v1.16.5
 	github.com/onsi/gomega v1.35.1
 	github.com/openshift/api v0.0.0-20240301093301-ce10821dc999
@@ -41,7 +41,7 @@ require (
 	github.com/rook/rook/pkg/apis v0.0.0-20240819063246-893ea7f6d6a1
 	github.com/sirupsen/logrus v1.10.2
 	github.com/spf13/cobra v1.10.2
-	github.com/spf13/pflag v1.0.10
+	github.com/spf13/pflag v1.1.0
 	github.com/spf13/viper v1.21.0
 	golang.org/x/term v0.33.0
 	google.golang.org/api v0.169.0
