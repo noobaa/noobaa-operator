@@ -273,7 +273,7 @@ func GenerateCSV(opConf *operator.Conf, csvParams *generateCSVParams) *operv1.Cl
 	// this annotation hides the operator in OCP console
 	// csv.Annotations["createdAt"] = ???
 	csv.Annotations["alm-examples"] = string(almExamples)
-	csv.Annotations["operators.openshift.io/infrastructure-features"] = "ֿ'[\"disconnected\"]'"
+	csv.Annotations["operators.openshift.io/infrastructure-features"] = "[\"disconnected\"]"
 	// annotation for OpenShift AWS STS cluster
 	csv.Annotations["features.operators.openshift.io/token-auth-aws"] = "true"
 	// annotation for Azure managed identity STS cluster
