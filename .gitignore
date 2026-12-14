@@ -22,3 +22,6 @@ noobaa.cfg.yaml
 .DS_Store
 
 *.IGNORE
+
+# Bob IDE rules and config
+.bob/
