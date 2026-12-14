@@ -438,6 +438,10 @@ func PopulatePlacementBucketClass(cmd *cobra.Command, bucketClassSpec *nbv1.Buck
 	if mode == nb.QuotaModeStrict && maxSize == "" && maxObjects == "" {
 		log.Fatalf(`❌ Must provide max-size and/or max-objects when using --strict-quota`)
 	}
+	// A quota limit that is not strict is stored as async so the field is present.
+	if mode == "" && (maxSize != "" || maxObjects != "") {
+		mode = nb.QuotaModeAsync
+	}
 	if maxSize != "" || maxObjects != "" || mode != "" {
 		bucketClassSpec.Quota = &nbv1.Quota{
 			MaxSize:    maxSize,

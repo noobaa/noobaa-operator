@@ -1,14 +1,29 @@
 package obc
 
 import (
+	"context"
+	"errors"
+
 	nbv1 "github.com/noobaa/noobaa-operator/v5/pkg/apis/noobaa/v1alpha1"
 	"github.com/noobaa/noobaa-operator/v5/pkg/nb"
+	"github.com/noobaa/noobaa-operator/v5/pkg/util"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/sirupsen/logrus"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
+
+type bucketClassGetClient struct {
+	client.Client
+	get func(client.ObjectKey) error
+}
+
+func (c bucketClassGetClient) Get(_ context.Context, key client.ObjectKey, _ client.Object, _ ...client.GetOption) error {
+	return c.get(key)
+}
 
 var _ = Describe("OBC referenced BucketClass", func() {
 	Context("When a bucketclass exists in the same namespace that of OBC", func() {
@@ -445,6 +460,106 @@ var _ = Describe("GetQuotaConfig", func() {
 		Expect(quota).To(BeNil())
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("strict quota requires maxSize and/or maxObjects"))
+	})
+})
+
+var _ = Describe("quotaModeForOBC", func() {
+	It("stores async when a limit is set and the class is not strict", func() {
+		bucketClass := &nbv1.BucketClass{
+			Spec: nbv1.BucketClassSpec{Quota: &nbv1.Quota{MaxSize: "2Gi"}},
+		}
+		Expect(quotaModeForOBC("", "1Gi", "", bucketClass)).To(Equal(nb.QuotaModeAsync))
+	})
+
+	It("stores async when a limit is set and there is no bucket class", func() {
+		Expect(quotaModeForOBC("", "", "10", nil)).To(Equal(nb.QuotaModeAsync))
+	})
+
+	It("leaves mode unset when a strict class owns the quota", func() {
+		bucketClass := &nbv1.BucketClass{
+			Spec: nbv1.BucketClassSpec{Quota: &nbv1.Quota{Mode: nb.QuotaModeStrict, MaxObjects: "5"}},
+		}
+		Expect(quotaModeForOBC("", "1Gi", "", bucketClass)).To(BeEmpty())
+	})
+
+	It("leaves mode unset when the class is strict and the OBC supplies the limit", func() {
+		bucketClass := &nbv1.BucketClass{
+			Spec: nbv1.BucketClassSpec{Quota: &nbv1.Quota{Mode: nb.QuotaModeStrict}},
+		}
+		Expect(quotaModeForOBC("", "1Gi", "", bucketClass)).To(BeEmpty())
+	})
+
+	It("uses a strict class in the claim namespace ahead of the system namespace", func() {
+		bucketClass, exists := getBucketClassByName("X", "app", "noobaa", func(o client.Object) bool {
+			if o.GetName() != "X" || o.GetNamespace() != "app" {
+				return false
+			}
+			o.(*nbv1.BucketClass).Spec.Quota = &nbv1.Quota{Mode: nb.QuotaModeStrict, MaxObjects: "5"}
+			return true
+		})
+		Expect(exists).To(BeTrue())
+		Expect(bucketClass.Namespace).To(Equal("app"))
+		Expect(quotaModeForOBC("", "10", "", bucketClass)).To(BeEmpty())
+	})
+
+	It("leaves mode unset for a StorageClass class that is strict", func() {
+		bucketClass, exists := getBucketClassByName("strict-bc", "app", "noobaa", func(o client.Object) bool {
+			if o.GetName() != "strict-bc" || o.GetNamespace() != "noobaa" {
+				return false
+			}
+			o.(*nbv1.BucketClass).Spec.Quota = &nbv1.Quota{Mode: nb.QuotaModeStrict, MaxObjects: "5"}
+			return true
+		})
+		Expect(exists).To(BeTrue())
+		Expect(quotaModeForOBC("", "1Gi", "", bucketClass)).To(BeEmpty())
+	})
+
+	It("keeps an explicit strict mode", func() {
+		Expect(quotaModeForOBC(nb.QuotaModeStrict, "1Gi", "", nil)).To(Equal(nb.QuotaModeStrict))
+	})
+
+	It("leaves mode unset when no quota limit is set", func() {
+		Expect(quotaModeForOBC("", "", "", nil)).To(BeEmpty())
+	})
+})
+
+var _ = Describe("bucketClassExists", func() {
+	bucketClassResource := schema.GroupResource{Group: "noobaa.io", Resource: "bucketclasses"}
+
+	It("tries the system namespace when the class is missing from the application namespace", func() {
+		var calls []string
+		prev := util.SetKubeClientForTest(bucketClassGetClient{get: func(key client.ObjectKey) error {
+			calls = append(calls, key.Namespace)
+			if key.Namespace == "noobaa" {
+				return nil
+			}
+			return apierrors.NewNotFound(bucketClassResource, key.Name)
+		}})
+		defer util.SetKubeClientForTest(prev)
+
+		bucketClass, exists := getBucketClassByName("bc", "app", "noobaa", bucketClassExists)
+		Expect(exists).To(BeTrue())
+		Expect(bucketClass.Namespace).To(Equal("noobaa"))
+		Expect(calls).To(Equal([]string{"app", "noobaa"}))
+	})
+
+	It("stops when the application namespace read is forbidden", func() {
+		calls := 0
+		prev := util.SetKubeClientForTest(bucketClassGetClient{get: func(key client.ObjectKey) error {
+			calls++
+			return apierrors.NewForbidden(bucketClassResource, key.Name, errors.New("denied"))
+		}})
+		defer util.SetKubeClientForTest(prev)
+
+		logger := util.Logger().Logger
+		prevExit := logger.ExitFunc
+		logger.ExitFunc = func(int) { panic("forbidden") }
+		defer func() { logger.ExitFunc = prevExit }()
+
+		Expect(func() {
+			getBucketClassByName("bc", "app", "noobaa", bucketClassExists)
+		}).To(PanicWith("forbidden"))
+		Expect(calls).To(Equal(1))
 	})
 })
 
