@@ -147,6 +147,9 @@ var DisableLoadBalancerService = false
 // DisableRoutes is used to disable the reconciliation of openshift route resources
 var DisableRoutes = false
 
+// ExposeManagementRoute creates the OpenShift Route for the management API (opt-in)
+var ExposeManagementRoute = false
+
 // CosiDriverPath is the cosi socket fs path
 var CosiDriverPath = "/var/lib/cosi/cosi.sock"
 
@@ -362,6 +365,10 @@ func init() {
 	FlagSet.BoolVar(
 		&DisableRoutes, "disable-routes",
 		false, "disable the reconciliation of openshift route resources",
+	)
+	FlagSet.BoolVar(
+		&ExposeManagementRoute, "expose-management-route",
+		false, "Create the OpenShift Route for the management API (disabled by default)",
 	)
 	FlagSet.StringVar(
 		&CosiDriverPath, "cosi-driver-path",
