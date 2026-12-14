@@ -663,74 +663,7 @@ func (r *Reconciler) setDesiredEndpointMounts(podSpec *corev1.PodSpec, container
 
 	r.setDesiredRootMasterKeyMounts(podSpec, container)
 
-	for _, nsStore := range namespaceStoreList.Items {
-		// Since namespacestore is able to get a rejected state on runtime errors,
-		// we want to skip namespacestores with invalid configuration only.
-		// Remove this validation when the kubernetes validations hooks will be available.
-		if !r.validateNsStoreNSFS(&nsStore) {
-			continue
-		}
-		if nsStore.Spec.NSFS != nil {
-			pvcName := nsStore.Spec.NSFS.PvcName
-			if !util.PersistentVolumeClaimExists(nsStore.Namespace, pvcName) {
-				r.Logger.Warnf("skipping endpoint mount for NamespaceStore %q because PVC %q was not found", nsStore.Name, pvcName)
-				// Drop a stale indicator left from a previous reconcile when the PVC existed.
-				envName := "NSFS_NSR_" + nsStore.Name
-				filtered := container.Env[:0]
-				for _, env := range container.Env {
-					if env.Name != envName {
-						filtered = append(filtered, env)
-					}
-				}
-				container.Env = filtered
-				continue
-			}
-			isPvcExist := false
-			volumeName := "nsfs-" + nsStore.Name
-			for _, volume := range podSpec.Volumes {
-				if volume.PersistentVolumeClaim != nil && volume.PersistentVolumeClaim.ClaimName == pvcName {
-					isPvcExist = true // PVC already attached to the pods - no need to add
-					volumeName = volume.Name
-					break
-				}
-			}
-			if !isPvcExist {
-				podSpec.Volumes = append(podSpec.Volumes, corev1.Volume{
-					Name: volumeName,
-					VolumeSource: corev1.VolumeSource{
-						PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
-							ClaimName: pvcName,
-						},
-					},
-				})
-			}
-			subPath := nsStore.Spec.NSFS.SubPath
-			mountPath := "/nsfs/" + nsStore.Name
-			isMountExist := false
-			for _, volumeMount := range container.VolumeMounts {
-				if volumeMount.Name == volumeName && volumeMount.SubPath == subPath {
-					isMountExist = true // volumeMount already created - no need to add
-					break
-				}
-			}
-			if !isMountExist {
-				container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{
-					Name:      volumeName,
-					MountPath: mountPath,
-					SubPath:   subPath,
-				})
-			}
-
-			//this is a way to let containers explicitly know
-			//that an nsr should be mounted on them
-			envVar := corev1.EnvVar{
-				Name:  "NSFS_NSR_" + nsStore.Name,
-				Value: "mounted",
-			}
-
-			util.MergeEnvArrays(&container.Env, &[]corev1.EnvVar{envVar})
-		}
-	}
+	r.setDesiredNSFSMounts(podSpec, container, namespaceStoreList)
 
 	for _, notifSecret := range r.NooBaa.Spec.BucketNotifications.Connections {
 		secretVolumeMounts := []corev1.VolumeMount{{
@@ -796,6 +729,80 @@ func (r *Reconciler) setDesiredEndpointMounts(podSpec *corev1.PodSpec, container
 	}
 
 	return nil
+}
+
+// setDesiredNSFSMounts mounts the PVC of every valid NSFS namespacestore on the container and
+// sets the NSFS_NSR_<name> env that tells the process the namespace resource is mounted on it.
+// Shared by the endpoint and the bg executors, which both serve S3 requests on NSFS buckets.
+func (r *Reconciler) setDesiredNSFSMounts(podSpec *corev1.PodSpec, container *corev1.Container, namespaceStoreList *nbv1.NamespaceStoreList) {
+	for _, nsStore := range namespaceStoreList.Items {
+		// Since namespacestore is able to get a rejected state on runtime errors,
+		// we want to skip namespacestores with invalid configuration only.
+		// Remove this validation when the kubernetes validations hooks will be available.
+		if !r.validateNsStoreNSFS(&nsStore) {
+			continue
+		}
+		if nsStore.Spec.NSFS != nil {
+			pvcName := nsStore.Spec.NSFS.PvcName
+			if !util.PersistentVolumeClaimExists(nsStore.Namespace, pvcName) {
+				r.Logger.Warnf("skipping NSFS mount for NamespaceStore %q because PVC %q was not found", nsStore.Name, pvcName)
+				// Drop a stale indicator left from a previous reconcile when the PVC existed.
+				envName := "NSFS_NSR_" + nsStore.Name
+				filtered := container.Env[:0]
+				for _, env := range container.Env {
+					if env.Name != envName {
+						filtered = append(filtered, env)
+					}
+				}
+				container.Env = filtered
+				continue
+			}
+			isPvcExist := false
+			volumeName := "nsfs-" + nsStore.Name
+			for _, volume := range podSpec.Volumes {
+				if volume.PersistentVolumeClaim != nil && volume.PersistentVolumeClaim.ClaimName == pvcName {
+					isPvcExist = true // PVC already attached to the pods - no need to add
+					volumeName = volume.Name
+					break
+				}
+			}
+			if !isPvcExist {
+				podSpec.Volumes = append(podSpec.Volumes, corev1.Volume{
+					Name: volumeName,
+					VolumeSource: corev1.VolumeSource{
+						PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
+							ClaimName: pvcName,
+						},
+					},
+				})
+			}
+			subPath := nsStore.Spec.NSFS.SubPath
+			mountPath := "/nsfs/" + nsStore.Name
+			isMountExist := false
+			for _, volumeMount := range container.VolumeMounts {
+				if volumeMount.Name == volumeName && volumeMount.SubPath == subPath {
+					isMountExist = true // volumeMount already created - no need to add
+					break
+				}
+			}
+			if !isMountExist {
+				container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{
+					Name:      volumeName,
+					MountPath: mountPath,
+					SubPath:   subPath,
+				})
+			}
+
+			//this is a way to let containers explicitly know
+			//that an nsr should be mounted on them
+			envVar := corev1.EnvVar{
+				Name:  "NSFS_NSR_" + nsStore.Name,
+				Value: "mounted",
+			}
+
+			util.MergeEnvArrays(&container.Env, &[]corev1.EnvVar{envVar})
+		}
+	}
 }
 
 // Duplicate code from validation.go namespacetore pkg.
