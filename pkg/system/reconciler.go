@@ -72,7 +72,7 @@ type Reconciler struct {
 	PostgresConnectionString string
 	ApplyCAsToPods           string // the path that will be applied to the core and endpoint pods in NODE_EXTRA_CA_CERTS
 
-	waitingForStandaloneDBCleanup bool // retry best-effort cleanup without blocking normal reconciliation
+	waitingForStandaloneDBCleanup bool // retry cleanup after transient errors without blocking normal reconciliation
 
 	NooBaa                    *nbv1.NooBaa
 	ServiceAccount            *corev1.ServiceAccount
