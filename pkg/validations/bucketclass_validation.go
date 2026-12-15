@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	nbv1 "github.com/noobaa/noobaa-operator/v5/pkg/apis/noobaa/v1alpha1"
+	"github.com/noobaa/noobaa-operator/v5/pkg/nb"
 	"github.com/noobaa/noobaa-operator/v5/pkg/util"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -109,6 +110,11 @@ func ValidateImmutLabelChange(bc *nbv1.BucketClass, oldBC *nbv1.BucketClass, imm
 func ValidateQuotaConfig(bcName string, quota *nbv1.Quota) error {
 	if quota == nil {
 		return nil
+	}
+	if quota.Mode == nb.QuotaModeStrict && quota.MaxSize == "" && quota.MaxObjects == "" {
+		return util.ValidationError{
+			Msg: fmt.Sprintf("bucketclass %q validation error: strict quota requires maxSize and/or maxObjects", bcName),
+		}
 	}
 
 	return util.ValidateQuotaConfig(bcName, quota.MaxSize, quota.MaxObjects)
