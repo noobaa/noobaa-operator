@@ -76,30 +76,30 @@ func (r *Reconciler) removeStandaloneDB() error {
 func (r *Reconciler) checkStandaloneDBRemovalPreconditions(sts *appsv1.StatefulSet) error {
 	key := client.ObjectKeyFromObject(sts)
 	if !metav1.IsControlledBy(sts, r.NooBaa) {
-		return util.NewPersistentError(standaloneDBCleanupSkippedReason, fmt.Sprintf("keeping standalone DB StatefulSet %s: it is not controlled by this NooBaa", key))
+		return util.NewPersistentError(standaloneDBCleanupSkippedReason, fmt.Sprintf("Keeping standalone DB StatefulSet %s: it is not controlled by this NooBaa", key))
 	}
 	// Desired replicas must be zero so the controller will not create DB pods.
 	// Observed replicas must also be zero because existing pods may still be terminating.
 	// A nil desired replica count defaults to one.
 	if sts.Spec.Replicas == nil || *sts.Spec.Replicas != 0 || sts.Status.Replicas != 0 {
-		return util.NewPersistentError(standaloneDBCleanupSkippedReason, fmt.Sprintf("keeping standalone DB StatefulSet %s: desired and current replicas must both be zero", key))
+		return util.NewPersistentError(standaloneDBCleanupSkippedReason, fmt.Sprintf("Keeping standalone DB StatefulSet %s: desired and current replicas must both be zero", key))
 	}
 	if r.CNPGCluster == nil {
-		return util.NewPersistentError(standaloneDBCleanupSkippedReason, fmt.Sprintf("keeping standalone DB StatefulSet %s: CNPG cluster is unavailable", key))
+		return util.NewPersistentError(standaloneDBCleanupSkippedReason, fmt.Sprintf("Keeping standalone DB StatefulSet %s: CNPG cluster is unavailable", key))
 	}
 	cluster := &cnpgv1.Cluster{}
 	if err := r.Client.Get(r.Ctx, client.ObjectKeyFromObject(r.CNPGCluster), cluster); err != nil {
 		return fmt.Errorf("cannot read CNPG cluster: %w", err)
 	}
 	if !cluster.DeletionTimestamp.IsZero() || !isClusterReady(cluster) || cluster.Status.ReadyInstances < 1 || cluster.Status.CurrentPrimary == "" {
-		return util.NewPersistentError(standaloneDBCleanupSkippedReason, fmt.Sprintf("keeping standalone DB StatefulSet %s: CNPG must be Ready with a ready primary", key))
+		return util.NewPersistentError(standaloneDBCleanupSkippedReason, fmt.Sprintf("Keeping standalone DB StatefulSet %s: CNPG must be Ready with a ready primary", key))
 	}
 	primary := &corev1.Pod{}
 	if err := r.Client.Get(r.Ctx, client.ObjectKey{Namespace: cluster.Namespace, Name: cluster.Status.CurrentPrimary}, primary); err != nil {
 		return fmt.Errorf("cannot read CNPG primary pod: %w", err)
 	}
 	if !metav1.IsControlledBy(primary, cluster) || !primary.DeletionTimestamp.IsZero() || primary.Status.Phase != corev1.PodRunning || !isPodReady(primary) {
-		return util.NewPersistentError(standaloneDBCleanupSkippedReason, fmt.Sprintf("keeping standalone DB StatefulSet %s: CNPG primary pod is not Running and Ready", key))
+		return util.NewPersistentError(standaloneDBCleanupSkippedReason, fmt.Sprintf("Keeping standalone DB StatefulSet %s: CNPG primary pod is not Running and Ready", key))
 	}
 
 	// Verify the secret's host points to CNPG.
@@ -111,7 +111,7 @@ func (r *Reconciler) checkStandaloneDBRemovalPreconditions(sts *appsv1.StatefulS
 	// NooBaa needs metadata writes, so the main host must use the read-write service.
 	service := cluster.Name + "-rw"
 	if host != service && host != service+"."+cluster.Namespace && host != service+"."+cluster.Namespace+".svc" && host != service+"."+cluster.Namespace+".svc.cluster.local" {
-		return util.NewPersistentError(standaloneDBCleanupSkippedReason, fmt.Sprintf("keeping standalone DB StatefulSet %s: application secret host does not point to the CNPG read-write service", key))
+		return util.NewPersistentError(standaloneDBCleanupSkippedReason, fmt.Sprintf("Keeping standalone DB StatefulSet %s: application secret host does not point to the CNPG read-write service", key))
 	}
 
 	// Check the current core and endpoint configuration.
@@ -124,14 +124,14 @@ func (r *Reconciler) checkStandaloneDBRemovalPreconditions(sts *appsv1.StatefulS
 		return fmt.Errorf("cannot read endpoint Deployment: %w", err)
 	}
 	if !r.isDBPodConfiguredForCNPG(&core.Spec.Template.Spec, "core") || !r.isDBPodConfiguredForCNPG(&endpoint.Spec.Template.Spec, "endpoint") {
-		return util.NewPersistentError(standaloneDBCleanupSkippedReason, fmt.Sprintf("keeping standalone DB StatefulSet %s: core and endpoint workloads must use the CNPG host", key))
+		return util.NewPersistentError(standaloneDBCleanupSkippedReason, fmt.Sprintf("Keeping standalone DB StatefulSet %s: core and endpoint workloads must use the CNPG host", key))
 	}
 	ready, err := r.areDBClientsReadyForCleanup()
 	if err != nil {
 		return fmt.Errorf("cannot check DB client pods: %w", err)
 	}
 	if !ready {
-		return util.NewPersistentError(standaloneDBCleanupSkippedReason, fmt.Sprintf("keeping standalone DB StatefulSet %s: waiting for DB client pods to use CNPG and a core pod to be Ready", key))
+		return util.NewPersistentError(standaloneDBCleanupSkippedReason, fmt.Sprintf("Keeping standalone DB StatefulSet %s: waiting for DB client pods to use CNPG and a core pod to be Ready", key))
 	}
 
 	return r.checkNooBaaHealthForDBCleanup(core, endpoint)
@@ -149,7 +149,7 @@ func (r *Reconciler) checkNooBaaHealthForDBCleanup(core *appsv1.StatefulSet, end
 		coreReplicas = *core.Spec.Replicas
 	}
 	if !core.DeletionTimestamp.IsZero() || core.Status.ObservedGeneration < core.Generation || coreReplicas < 1 || core.Status.ReadyReplicas < coreReplicas {
-		return util.NewPersistentError(standaloneDBCleanupSkippedReason, "keeping standalone DB StatefulSet: core has not reached its desired ready replicas")
+		return util.NewPersistentError(standaloneDBCleanupSkippedReason, "Keeping standalone DB StatefulSet: core has not reached its desired ready replicas")
 	}
 	endpointReplicas := int32(1)
 	if endpoint.Spec.Replicas != nil {
@@ -157,17 +157,17 @@ func (r *Reconciler) checkNooBaaHealthForDBCleanup(core *appsv1.StatefulSet, end
 	}
 	if !endpoint.DeletionTimestamp.IsZero() || endpoint.Status.ObservedGeneration < endpoint.Generation || endpointReplicas < 1 ||
 		endpoint.Status.UpdatedReplicas < endpointReplicas || endpoint.Status.ReadyReplicas < endpointReplicas || endpoint.Status.AvailableReplicas < endpointReplicas {
-		return util.NewPersistentError(standaloneDBCleanupSkippedReason, "keeping standalone DB StatefulSet: endpoints have not reached their desired updated, ready and available replicas")
+		return util.NewPersistentError(standaloneDBCleanupSkippedReason, "Keeping standalone DB StatefulSet: endpoints have not reached their desired updated, ready and available replicas")
 	}
 	if r.NBClient == nil {
-		return util.NewPersistentError(standaloneDBCleanupSkippedReason, "keeping standalone DB StatefulSet: NooBaa API client is unavailable")
+		return util.NewPersistentError(standaloneDBCleanupSkippedReason, "Keeping standalone DB StatefulSet: NooBaa API client is unavailable")
 	}
 	status, err := r.NBClient.ReadSystemStatusAPI()
 	if err != nil {
 		return fmt.Errorf("cannot check NooBaa system readiness: %w", err)
 	}
 	if status.State != "READY" {
-		return util.NewPersistentError(standaloneDBCleanupSkippedReason, fmt.Sprintf("keeping standalone DB StatefulSet: NooBaa system state is %q, expected READY", status.State))
+		return util.NewPersistentError(standaloneDBCleanupSkippedReason, fmt.Sprintf("Keeping standalone DB StatefulSet: NooBaa system state is %q, expected READY", status.State))
 	}
 	return nil
 }
