@@ -5,6 +5,7 @@ import (
 
 	nbv1 "github.com/noobaa/noobaa-operator/v5/pkg/apis/noobaa/v1alpha1"
 	"github.com/noobaa/noobaa-operator/v5/pkg/bundle"
+	"github.com/noobaa/noobaa-operator/v5/pkg/nb"
 	"github.com/noobaa/noobaa-operator/v5/pkg/util"
 	"github.com/noobaa/noobaa-operator/v5/pkg/validations"
 	. "github.com/onsi/ginkgo/v2"
@@ -1066,10 +1067,26 @@ var _ = Describe("BucketClass admission unit tests", func() {
 				Ω(err).Should(HaveOccurred())
 				Expect(err.Error()).To(Equal("ob \"bc-name\" validation error: invalid obcMaxSizeValue value: min 1Gi, max 1023Pi, 0 to remove quota"))
 			})
+			It("Should Deny strict mode without a limit", func() {
+				bc.Spec.Quota = &nbv1.Quota{
+					Mode: nb.QuotaModeStrict,
+				}
+				err = validations.ValidateQuotaConfig(bc.Name, bc.Spec.Quota)
+				Ω(err).Should(HaveOccurred())
+				Expect(err.Error()).To(Equal("bucketclass \"bc-name\" validation error: strict quota requires maxSize and/or maxObjects"))
+			})
 			It("Should Allow", func() {
 				bc.Spec.Quota = &nbv1.Quota{
 					MaxSize:    "20Gi",
 					MaxObjects: "10",
+				}
+				err = validations.ValidateQuotaConfig(bc.Name, bc.Spec.Quota)
+				Ω(err).ShouldNot(HaveOccurred())
+			})
+			It("Should Allow strict mode with a limit", func() {
+				bc.Spec.Quota = &nbv1.Quota{
+					Mode:    nb.QuotaModeStrict,
+					MaxSize: "20Gi",
 				}
 				err = validations.ValidateQuotaConfig(bc.Name, bc.Spec.Quota)
 				Ω(err).ShouldNot(HaveOccurred())
