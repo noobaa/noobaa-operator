@@ -37,6 +37,15 @@ func (r *Reconciler) ReconcilePhaseConnecting() error {
 			r.CoreApp.Status.ReadyReplicas, *r.CoreApp.Spec.Replicas)
 	}
 
+	// Wait until BG matches Spec (0==0 is OK during upgrade hold). Catches CrashLoop/ImagePull
+	// when Spec asks for pods, without blocking mid-cutover when Spec is intentionally 0.
+	if err := r.waitForBgWorkersReady(); err != nil {
+		return err
+	}
+	if err := r.waitForBgExecutorsReady(); err != nil {
+		return err
+	}
+
 	if err := r.InitNBClient(); err != nil {
 		return err
 	}
@@ -152,6 +161,41 @@ func (r *Reconciler) CheckServiceStatus(srv *corev1.Service, route *routev1.Rout
 	}
 
 	log.Infof("Collected addresses: %+v", status)
+}
+
+// waitForBgWorkersReady waits until bg-workers ReadyReplicas meets Spec.Replicas.
+// Spec 0 (upgrade hold) with ReadyReplicas 0 is success.
+func (r *Reconciler) waitForBgWorkersReady() error {
+	util.KubeCheck(r.BgWorkersApp)
+	return errIfNotReadyAgainstSpec("noobaa-bg-workers",
+		r.BgWorkersApp.Spec.Replicas, r.BgWorkersApp.Status.ReadyReplicas)
+}
+
+// waitForBgExecutorsReady waits until bg-executors ReadyReplicas meets Spec.Replicas when enabled.
+// Spec 0 (upgrade hold or scaled off) with ReadyReplicas 0 is success.
+func (r *Reconciler) waitForBgExecutorsReady() error {
+	if !util.IsBgExecutorsEnabled() {
+		return nil
+	}
+	util.KubeCheck(r.BgExecutorsApp)
+	return errIfNotReadyAgainstSpec("noobaa-bg-executors",
+		r.BgExecutorsApp.Spec.Replicas, r.BgExecutorsApp.Status.ReadyReplicas)
+}
+
+func specReplicasOrZero(replicas *int32) int32 {
+	if replicas == nil {
+		return 0
+	}
+	return *replicas
+}
+
+func errIfNotReadyAgainstSpec(name string, specReplicas *int32, readyReplicas int32) error {
+	desired := specReplicasOrZero(specReplicas)
+	if readyReplicas < desired {
+		return fmt.Errorf("waiting for %s to be ready, currently ready replicas: %d, expected: %d",
+			name, readyReplicas, desired)
+	}
+	return nil
 }
 
 // InitNBClient initialize the noobaa client for making calls to the server.
