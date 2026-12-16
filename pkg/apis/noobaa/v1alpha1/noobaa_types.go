@@ -113,6 +113,13 @@ type NooBaaSpec struct {
 	// +optional
 	BgWorkersPriorityClassName string `json:"bgWorkersPriorityClassName,omitempty"`
 
+	// EnableDedicatedBgWorkers (optional - default false) allows scaling the
+	// dedicated bg-workers StatefulSet and bg-executors Deployment. When false
+	// or omitted, both stay at 0 replicas. ODF/OCS sets this true after the
+	// core image no longer runs BG in-process (avoids dual BG on operator skew).
+	// +optional
+	EnableDedicatedBgWorkers bool `json:"enableDedicatedBgWorkers,omitempty"`
+
 	// BgExecutorsResources (optional) overrides the default resource requirements for the noobaa-bg-executors container
 	// +optional
 	BgExecutorsResources *corev1.ResourceRequirements `json:"bgExecutorsResources,omitempty"`

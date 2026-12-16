@@ -1817,6 +1817,13 @@ spec:
                   of openshift route resources in the cluster
                 nullable: true
                 type: boolean
+              enableDedicatedBgWorkers:
+                description: |-
+                  EnableDedicatedBgWorkers (optional - default false) allows scaling the
+                  dedicated bg-workers StatefulSet and bg-executors Deployment. When false
+                  or omitted, both stay at 0 replicas. ODF/OCS sets this true after the
+                  core image no longer runs BG in-process (avoids dual BG on operator skew).
+                type: boolean
               endpointPriorityClassName:
                 description: EndpointPriorityClassName (optional) overrides the priority
                   class for the endpoint pods

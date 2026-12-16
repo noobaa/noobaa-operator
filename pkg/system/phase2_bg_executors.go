@@ -17,10 +17,12 @@ import (
 // It copies CR scheduling, Postgres SSL mounts, bucket-logging / notification
 // volumes, and the noobaa-config hash so ConfigMap changes roll executor pods.
 //
-// Replicas stay at 0 until a Ready core pod runs ActualImage (and no Ready core
-// still runs an older image), unless executors are already running on ActualImage.
-// That avoids dual BG during upgrade without tearing executors down on every
-// core Ready flap. Same gate as the scanner StatefulSet.
+// Replicas stay at 0 until EnableDedicatedBgWorkers is set and a Ready core pod
+// runs ActualImage (and no Ready core still runs an older image), unless
+// executors are already running on ActualImage with the flag enabled. That
+// avoids dual BG during operator/core skew and image upgrade without tearing
+// executors down on every core Ready flap. Same gate as the scanner StatefulSet.
+// When the flag is false/omitted, replicas stay 0 even if executors were already scaled up.
 func (r *Reconciler) SetDesiredBgExecutorsApp() error {
 	r.BgExecutorsApp.Spec.Template.Labels["app"] = "noobaa"
 	r.BgExecutorsApp.Spec.Template.Labels["noobaa-bg-executors"] = r.Request.Name
@@ -35,10 +37,11 @@ func (r *Reconciler) SetDesiredBgExecutorsApp() error {
 	alreadyRunning := bgExecutorsAlreadyRunningOnActualImage(r.BgExecutorsApp, r.NooBaa.Status.ActualImage)
 	// Static scale from Spec.BgExecutors.Replicas (nil → 1, 0 → disabled).
 	// No HPA yet — the operator owns Deployment.spec.replicas every reconcile.
-	replicas := int32(0)
-	if coreReady || alreadyRunning {
-		replicas = r.getBgExecutorsReplicas()
-	} else {
+	replicas := dedicatedBgWorkersDesiredReplicas(
+		r.NooBaa.Spec.EnableDedicatedBgWorkers, coreReady, alreadyRunning, r.getBgExecutorsReplicas())
+	if !r.NooBaa.Spec.EnableDedicatedBgWorkers {
+		r.Logger.Infof("holding bg-executors at 0 replicas until enableDedicatedBgWorkers is set")
+	} else if !coreReady && !alreadyRunning {
 		r.Logger.Infof("holding bg-executors at 0 replicas until a Ready core pod runs %s",
 			r.NooBaa.Status.ActualImage)
 	}
