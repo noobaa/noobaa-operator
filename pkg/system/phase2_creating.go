@@ -269,13 +269,37 @@ func (r *Reconciler) ReconcilePhaseCreatingForMainClusters() error {
 		}
 	}
 
-	// reconcile noobaa-mgmt route only if routes are enabled (independent of BG)
-	if !r.NooBaa.Spec.DisableRoutes {
-		if err := r.ReconcileObjectOptional(r.RouteMgmt, nil); err != nil {
-			return err
-		}
+	// Management Route is opt-in (mcg-FIND-012): create only when routes are
+	// enabled and ExposeManagementRoute is true; otherwise remove an owned Route.
+	if err := r.ReconcileRouteMgmt(); err != nil {
+		return err
 	}
 
+	return nil
+}
+
+// ReconcileRouteMgmt creates the public management Route when opted in, or deletes
+// an owned RouteMgmt when exposure is disabled (default) or DisableRoutes is set.
+func (r *Reconciler) ReconcileRouteMgmt() error {
+	if !r.NooBaa.Spec.DisableRoutes && r.NooBaa.Spec.ExposeManagementRoute {
+		return r.ReconcileObjectOptional(r.RouteMgmt, nil)
+	}
+	return r.deleteOwnedRouteMgmt()
+}
+
+// deleteOwnedRouteMgmt deletes RouteMgmt only when it exists and is controller-owned
+// by this NooBaa system. Unrelated resources that share the name are left intact.
+func (r *Reconciler) deleteOwnedRouteMgmt() error {
+	if !util.KubeCheckQuiet(r.RouteMgmt) {
+		return nil
+	}
+	owner := metav1.GetControllerOf(r.RouteMgmt)
+	if owner == nil || owner.UID != r.NooBaa.UID {
+		return nil
+	}
+	if err := r.Client.Delete(r.Ctx, r.RouteMgmt); err != nil && !errors.IsNotFound(err) {
+		return err
+	}
 	return nil
 }
 

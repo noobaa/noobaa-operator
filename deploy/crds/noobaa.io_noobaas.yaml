@@ -1907,6 +1907,12 @@ spec:
                         type: object
                     type: object
                 type: object
+              exposeManagementRoute:
+                description: |-
+                  ExposeManagementRoute (optional) when true creates the OpenShift Route for
+                  the management API so it is reachable from outside the cluster. When false
+                  or omitted, only the ClusterIP Service is used (in-cluster / port-forward).
+                type: boolean
               externalPgSSLRequired:
                 description: ExternalPgSSLRequired (optional) holds an optional boolean
                   to force ssl connections to the external Postgres DB

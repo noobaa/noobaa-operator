@@ -251,6 +251,12 @@ type NooBaaSpec struct {
 	// +optional
 	DisableRoutes bool `json:"disableRoutes,omitempty"`
 
+	// ExposeManagementRoute (optional) when true creates the OpenShift Route for
+	// the management API so it is reachable from outside the cluster. When false
+	// or omitted, only the ClusterIP Service is used (in-cluster / port-forward).
+	// +optional
+	ExposeManagementRoute bool `json:"exposeManagementRoute,omitempty"`
+
 	// Deprecated: DefaultBackingStoreSpec is not supported anymore, use ManualDefaultBackingStore instead.
 	// +optional
 	DefaultBackingStoreSpec *BackingStoreSpec `json:"defaultBackingStoreSpec,omitempty"`

@@ -1532,7 +1532,7 @@ spec:
       status: {}
 `
 
-const Sha256_deploy_crds_noobaa_io_noobaas_yaml = "3a6b01d8b657e594699619a36de8a90b83e3dcf0106ed483f920ed0d323ebf52"
+const Sha256_deploy_crds_noobaa_io_noobaas_yaml = "a00522c6e42e3d7f248d2452ee594699c212f0283d267745df8878c242284fb7"
 
 const File_deploy_crds_noobaa_io_noobaas_yaml = `---
 apiVersion: apiextensions.k8s.io/v1
@@ -3443,6 +3443,12 @@ spec:
                         type: object
                     type: object
                 type: object
+              exposeManagementRoute:
+                description: |-
+                  ExposeManagementRoute (optional) when true creates the OpenShift Route for
+                  the management API so it is reachable from outside the cluster. When false
+                  or omitted, only the ClusterIP Service is used (in-cluster / port-forward).
+                type: boolean
               externalPgSSLRequired:
                 description: ExternalPgSSLRequired (optional) holds an optional boolean
                   to force ssl connections to the external Postgres DB
