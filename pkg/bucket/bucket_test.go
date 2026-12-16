@@ -75,6 +75,18 @@ var _ = Describe("applyQuotaMode", func() {
 		Expect(quota.Mode).To(Equal(nb.QuotaModeStrict))
 	})
 
+	It("sets mode async when a limit is present and the flag is not set", func() {
+		quota := &nb.QuotaConfig{Quantity: &nb.QuantityQuotaConfig{Value: 2}}
+		Expect(applyQuotaMode(quota, "")).To(Succeed())
+		Expect(quota.Mode).To(Equal(nb.QuotaModeAsync))
+	})
+
+	It("leaves mode empty when no limit is present and the flag is not set", func() {
+		quota := &nb.QuotaConfig{}
+		Expect(applyQuotaMode(quota, "")).To(Succeed())
+		Expect(quota.Mode).To(BeEmpty())
+	})
+
 	It("returns an error when strict quota has no limit", func() {
 		quota := &nb.QuotaConfig{}
 		err := applyQuotaMode(quota, nb.QuotaModeStrict)

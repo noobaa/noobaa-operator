@@ -531,8 +531,16 @@ func quotaModeFromFlag(cmd *cobra.Command) string {
 
 // applyQuotaMode sets quota mode when the CLI selected one.
 // Strict mode requires a positive size or object limit. Async mode does not.
+// When the flag is omitted, a quota limit with no mode is stored as async.
+// An existing strict mode is left unchanged.
 func applyQuotaMode(quota *nb.QuotaConfig, mode string) error {
-	if mode == "" || quota == nil {
+	if quota == nil {
+		return nil
+	}
+	if mode == "" {
+		if quota.Mode == "" && (quota.Size != nil || quota.Quantity != nil) {
+			quota.Mode = nb.QuotaModeAsync
+		}
 		return nil
 	}
 	if mode == nb.QuotaModeAsync {

@@ -18,8 +18,10 @@ import (
 	"github.com/spf13/cobra"
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
+	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 var ctx = context.TODO()
@@ -225,6 +227,16 @@ func RunCreate(cmd *cobra.Command, args []string) {
 			log.Fatalf(`❌ Could not create OBC %q with inner path while missing namespace/vector bucketclass`, obc.Name)
 		}
 	}
+	// The provisioner searches the claim namespace, then the system namespace.
+	// Use that class for the quota mode, including an explicit --bucketclass.
+	// Forbidden stops the command so an unreadable class is not stored as async.
+	className := bucketClassName
+	if className == "" {
+		className = sc.Parameters["bucketclass"]
+	}
+	if found, exists := getBucketClassByName(className, appNamespace, options.Namespace, bucketClassExists); exists {
+		bucketClass = found
+	}
 	if quotaMode == nb.QuotaModeStrict && maxSize == "" && maxObjects == "" && !bucketClassHasStrictQuotaLimit(bucketClass) {
 		log.Fatalf(`❌ Must provide max-size and/or max-objects when using --strict-quota`)
 	}
@@ -262,6 +274,9 @@ func RunCreate(cmd *cobra.Command, args []string) {
 	if maxObjects != "" {
 		obc.Spec.AdditionalConfig["maxObjects"] = maxObjects
 	}
+	// A quota limit that is not strict is stored as async.
+	// An omitted mode still leaves a BucketClass strict quota in place.
+	quotaMode = quotaModeForOBC(quotaMode, maxSize, maxObjects, bucketClass)
 	if quotaMode != "" {
 		obc.Spec.AdditionalConfig["mode"] = quotaMode
 	}
@@ -727,6 +742,32 @@ func quotaModeFromFlag(cmd *cobra.Command) string {
 		return ""
 	}
 	return nb.QuotaModeForFlag(strictQuota)
+}
+
+// bucketClassExists is the existence check for the OBC create lookup.
+// A missing class returns false so the next namespace can be tried.
+// Forbidden stops the command so an unreadable class is not treated as non-strict.
+func bucketClassExists(obj client.Object) bool {
+	_, _, err := util.KubeGet(obj)
+	if errors.IsForbidden(err) {
+		util.Logger().Fatalf(`❌ Could not get BucketClass %q in namespace %q: %s`, obj.GetName(), obj.GetNamespace(), err)
+		return false
+	}
+	if err == nil || errors.IsNotFound(err) {
+		return err == nil
+	}
+	return util.KubeCheck(obj)
+}
+
+// quotaModeForOBC is the mode written on the OBC.
+// A quota limit that is not strict is stored as async.
+// An omitted mode does not replace a BucketClass whose mode is already strict.
+func quotaModeForOBC(quotaMode, maxSize, maxObjects string, bucketClass *nbv1.BucketClass) string {
+	classIsStrict := bucketClass != nil && bucketClass.Spec.Quota != nil && bucketClass.Spec.Quota.Mode == nb.QuotaModeStrict
+	if quotaMode == "" && (maxSize != "" || maxObjects != "") && !classIsStrict {
+		return nb.QuotaModeAsync
+	}
+	return quotaMode
 }
 
 // bucketClassHasStrictQuotaLimit reports whether the class already enforces strict quota with a limit.
