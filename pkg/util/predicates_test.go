@@ -92,7 +92,8 @@ var _ = ginkgo.Describe("Predicates Suite", func() {
 			gomega.Expect(update(map[string]string{}, nil)).To(gomega.BeFalse())
 		})
 
-		ginkgo.It("should not allow update when an object is missing", func() {
+		ginkgo.It("should ignore update events with a nil ObjectOld or ObjectNew", func() {
+			// Guard against malformed UpdateEvents where controller-runtime delivers a nil old or new object.
 			obj := &nbv1.NooBaa{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{"noobaa.io/x": "1"}}}
 			gomega.Expect(p.Update(event.UpdateEvent{ObjectNew: obj})).To(gomega.BeFalse())
 			gomega.Expect(p.Update(event.UpdateEvent{ObjectOld: obj})).To(gomega.BeFalse())

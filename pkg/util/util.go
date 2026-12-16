@@ -345,22 +345,6 @@ func PersistentVolumeClaimExists(namespace, name string) bool {
 	return KubeCheckQuiet(pvc)
 }
 
-// SetKubeClientForTest replaces the process-wide client used by KubeCheck and KubeList.
-// It returns the previous client so the caller can restore it.
-func SetKubeClientForTest(c client.Client) client.Client {
-	prev := lazyClient
-	lazyClient = c
-	return prev
-}
-
-// SetKubeConfigForTest replaces the process-wide rest.Config used by KubeConfig.
-// It returns the previous config so the caller can restore it.
-func SetKubeConfigForTest(c *rest.Config) *rest.Config {
-	prev := lazyConfig
-	lazyConfig = c
-	return prev
-}
-
 // KubeClient resturns a controller-runtime client
 // We use a lazy mapper and a specialized implementation of fast mapper
 // in order to avoid lags when running a CLI client to a far away cluster.

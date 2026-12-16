@@ -94,14 +94,14 @@ func TestSetDesiredAgentN2NTLSEnv(t *testing.T) {
 		startEnv     []corev1.EnvVar
 		wantDisabled bool
 	}{
-		{"absent", nil, nil, false},
-		{"false", map[string]string{nbv1.DisableN2NTLS: "false"}, nil, false},
-		{"true", map[string]string{nbv1.DisableN2NTLS: "true"}, nil, true},
-		{"TRUE", map[string]string{nbv1.DisableN2NTLS: "TRUE"}, nil, true},
-		{"removal clears existing var", nil, []corev1.EnvVar{{Name: envName, Value: "true"}}, false},
-		{"false clears existing var", map[string]string{nbv1.DisableN2NTLS: "false"}, []corev1.EnvVar{{Name: envName, Value: "true"}}, false},
+		{"annotation absent omits N2N_TLS_DISABLED", nil, nil, false},
+		{"annotation false omits N2N_TLS_DISABLED", map[string]string{nbv1.DisableN2NTLS: "false"}, nil, false},
+		{"annotation true sets N2N_TLS_DISABLED=true", map[string]string{nbv1.DisableN2NTLS: "true"}, nil, true},
+		{"annotation uppercase TRUE sets N2N_TLS_DISABLED=true", map[string]string{nbv1.DisableN2NTLS: "TRUE"}, nil, true},
+		{"removing annotation clears existing N2N_TLS_DISABLED", nil, []corev1.EnvVar{{Name: envName, Value: "true"}}, false},
+		{"annotation false clears existing N2N_TLS_DISABLED", map[string]string{nbv1.DisableN2NTLS: "false"}, []corev1.EnvVar{{Name: envName, Value: "true"}}, false},
 		{
-			"conflicting duplicates collapse to one literal true",
+			"conflicting duplicate N2N_TLS_DISABLED entries collapse to one literal true",
 			map[string]string{nbv1.DisableN2NTLS: "true"},
 			[]corev1.EnvVar{
 				{Name: envName, Value: "true"},
@@ -191,15 +191,15 @@ func TestNeedUpdateN2NTLS(t *testing.T) {
 		}
 	})
 
-	t.Run("pod with stale literal false restarts to match desired env shape", func(t *testing.T) {
+	t.Run("pod with stale literal false restarts to remove or update the env var", func(t *testing.T) {
 		rAbsent := newN2NTestReconciler(t, nil)
 		pod := legacyAgentPod(t, rAbsent)
 		pod.Spec.Containers[0].Env = append(pod.Spec.Containers[0].Env, corev1.EnvVar{Name: util.N2NTLSDisabledEnv, Value: "false"})
 		if !rAbsent.needUpdate(pod) {
-			t.Fatal("pod with literal N2N_TLS_DISABLED=false must restart when annotation is absent so the env matches zero entries")
+			t.Fatal("expected pod with stale N2N_TLS_DISABLED=false to need update when annotation is absent (env var should be removed)")
 		}
 		if !newN2NTestReconciler(t, enabled).needUpdate(pod) {
-			t.Fatal("pod with literal N2N_TLS_DISABLED=false must restart when annotation is set to true")
+			t.Fatal("expected pod with N2N_TLS_DISABLED=false to need update when annotation is set to true")
 		}
 	})
 

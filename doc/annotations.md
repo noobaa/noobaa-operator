@@ -96,7 +96,9 @@ if `N2N_TLS_DISABLED` was set manually in `noobaa-config`, remove that key as we
 
 In joined-cluster deployments, changing the annotation on the primary `NooBaa` CR does not update joined
 clusters. Each joined `NooBaa` CR controls its own `noobaa-endpoint` deployment and must carry the same
-effective setting as the primary CR.
+effective setting as the primary CR. (A joined cluster is a separate `NooBaa` CR configured with
+`spec.joinSecret` that runs only `noobaa-endpoint` pods connected to a primary cluster's `noobaa-core` and
+database, rather than deploying its own core, database or background workers.)
 
 ### `MulticloudObjectGatewayProviderMode`
 
