@@ -111,8 +111,18 @@ func (p Provisioner) GenerateUserID(obc *nbv1.ObjectBucketClaim, ob *nbv1.Object
 	return "", nil
 }
 
-// Provision implements lib-bucket-provisioner callback to create a new bucket
+// Provision implements lib-bucket-provisioner callback to create a new bucket.
+// The lib only exposes the OBC phase, so failures are also reported as a Warning event on the OBC
+// to make the real reason visible in `kubectl describe obc`.
 func (p *Provisioner) Provision(bucketOptions *obAPI.BucketOptions) (*nbv1.ObjectBucket, error) {
+	ob, err := p.provision(bucketOptions)
+	if err != nil && bucketOptions != nil && bucketOptions.ObjectBucketClaim != nil && p.recorder != nil {
+		p.recorder.Eventf(bucketOptions.ObjectBucketClaim, nil, "Warning", "ProvisioningFailed", "Provision", "%v", err)
+	}
+	return ob, err
+}
+
+func (p *Provisioner) provision(bucketOptions *obAPI.BucketOptions) (*nbv1.ObjectBucket, error) {
 
 	log := p.Logger
 	log.Infof("Provision: got request to provision bucket %q", bucketOptions.BucketName)
@@ -240,8 +250,18 @@ func (p *Provisioner) Revoke(ob *nbv1.ObjectBucket) error {
 	return nil
 }
 
-// Update implements lib-bucket-provisioner callback to stop using an existing bucket additional config of OBC
+// Update implements lib-bucket-provisioner callback to stop using an existing bucket additional config of OBC.
+// Failures are also reported as a Warning event on the OBC (referenced by the OB claimRef), since the lib
+// only logs them and requeues.
 func (p *Provisioner) Update(ob *nbv1.ObjectBucket) error {
+	err := p.update(ob)
+	if err != nil && ob != nil && ob.Spec.ClaimRef != nil && p.recorder != nil {
+		p.recorder.Eventf(ob.Spec.ClaimRef, nil, "Warning", "UpdateFailed", "Update", "%v", err)
+	}
+	return err
+}
+
+func (p *Provisioner) update(ob *nbv1.ObjectBucket) error {
 	log := p.Logger
 	log.Infof("Update: got request to Update bucket %q", ob.Name)
 
