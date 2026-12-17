@@ -212,6 +212,9 @@ func LoadSystemDefaults() *nbv1.NooBaa {
 	sys.Spec.DisableLoadBalancerService = options.DisableLoadBalancerService
 	sys.Spec.DisableRoutes = options.DisableRoutes
 	sys.Spec.ManualDefaultBackingStore = options.ManualDefaultBackingStore
+	// CLI install (including --mini/--dev) opts in so dedicated BG runs for
+	// upstream/local. ODF leaves the field false until ocs-operator sets it.
+	sys.Spec.EnableDedicatedBgWorkers = true
 	sys.Spec.LoadBalancerSourceSubnets.S3 = options.S3LoadBalancerSourceSubnets
 	sys.Spec.LoadBalancerSourceSubnets.STS = options.STSLoadBalancerSourceSubnets
 	sys.Spec.LoadBalancerSourceSubnets.Vectors = options.VectorsLoadBalancerSourceSubnets
@@ -472,6 +475,11 @@ func RunUpgrade(cmd *cobra.Command, args []string) {
 		sys.Spec.Image = &image
 		sys.Namespace = options.Namespace
 	}
+
+	// CLI upgrade migrates existing CRs that omit the field (pre-flag installs).
+	// Without this, the replica gate would scale dedicated BG to 0 on reconcile.
+	// ODF does not use RunUpgrade; ocs-operator sets the flag when core is ready.
+	sys.Spec.EnableDedicatedBgWorkers = true
 
 	dbVolumeSize := ""
 	if sys.Spec.DBVolumeResources != nil {

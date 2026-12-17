@@ -30,9 +30,12 @@ func (r *Reconciler) SetDesiredServiceBgWorkers() error {
 // ordinal via RollingUpdate.
 // StatefulSet replicas=1 keeps at most one scanner pod identity (unlike Deployment Recreate).
 //
-// Replicas stay at 0 until a Ready core pod runs ActualImage (and no Ready core
-// still runs an older image), unless BG is already running on ActualImage. That
-// avoids dual BG during upgrade without tearing BG down on every core Ready flap.
+// Replicas stay at 0 until EnableDedicatedBgWorkers is set and a Ready core pod
+// runs ActualImage (and no Ready core still runs an older image), unless BG is
+// already running on ActualImage with the flag enabled. That avoids dual BG
+// during operator/core skew and image upgrade without tearing BG down on every
+// core Ready flap. When the flag is false/omitted, replicas stay 0 even if BG
+// was already scaled up.
 func (r *Reconciler) SetDesiredBgWorkersApp() error {
 	r.BgWorkersApp.Spec.Template.Labels["app"] = "noobaa"
 	r.BgWorkersApp.Spec.Template.Labels["noobaa-bg-workers"] = r.Request.Name
@@ -46,10 +49,11 @@ func (r *Reconciler) SetDesiredBgWorkersApp() error {
 	}
 	// CreateOrUpdate passes the live object in; read image before we overwrite it.
 	alreadyRunning := bgWorkersAlreadyRunningOnActualImage(r.BgWorkersApp, r.NooBaa.Status.ActualImage)
-	replicas := int32(0)
-	if coreReady || alreadyRunning {
-		replicas = 1
-	} else {
+	replicas := dedicatedBgWorkersDesiredReplicas(
+		r.NooBaa.Spec.EnableDedicatedBgWorkers, coreReady, alreadyRunning, 1)
+	if !r.NooBaa.Spec.EnableDedicatedBgWorkers {
+		r.Logger.Infof("holding bg-workers at 0 replicas until enableDedicatedBgWorkers is set")
+	} else if replicas == 0 {
 		r.Logger.Infof("holding bg-workers at 0 replicas until a Ready core pod runs %s",
 			r.NooBaa.Status.ActualImage)
 	}
@@ -302,6 +306,19 @@ func (r *Reconciler) setDesiredBgWorkersEnv(c *corev1.Container) {
 func (r *Reconciler) bgWorkersServiceAddr() string {
 	port := nb.FindPortByName(r.ServiceBgWorkers, "bg-https")
 	return fmt.Sprintf(`wss://%s.%s.svc:%d`, r.ServiceBgWorkers.Name, r.Request.Namespace, port.Port)
+}
+
+// dedicatedBgWorkersDesiredReplicas returns whenEnabled when the CR opt-in is
+// set and core has cut over (or dedicated BG is already running on ActualImage).
+// When enableDedicatedBgWorkers is false, always returns 0.
+func dedicatedBgWorkersDesiredReplicas(enabled, coreReady, alreadyRunning bool, whenEnabled int32) int32 {
+	if !enabled {
+		return 0
+	}
+	if coreReady || alreadyRunning {
+		return whenEnabled
+	}
+	return 0
 }
 
 // isCoreReadyOnActualImage reports whether core has cut over to ActualImage.

@@ -1532,7 +1532,7 @@ spec:
       status: {}
 `
 
-const Sha256_deploy_crds_noobaa_io_noobaas_yaml = "3a6b01d8b657e594699619a36de8a90b83e3dcf0106ed483f920ed0d323ebf52"
+const Sha256_deploy_crds_noobaa_io_noobaas_yaml = "1fcc2b5c90077cd616baf4ca19ea92a5994eb2830448d91efd350c0470ef6b63"
 
 const File_deploy_crds_noobaa_io_noobaas_yaml = `---
 apiVersion: apiextensions.k8s.io/v1
@@ -3352,6 +3352,13 @@ spec:
                 description: DisableRoutes (optional) disables the reconciliation
                   of openshift route resources in the cluster
                 nullable: true
+                type: boolean
+              enableDedicatedBgWorkers:
+                description: |-
+                  EnableDedicatedBgWorkers (optional - default false) allows scaling the
+                  dedicated bg-workers StatefulSet and bg-executors Deployment. When false
+                  or omitted, both stay at 0 replicas. ODF/OCS sets this true after the
+                  core image no longer runs BG in-process (avoids dual BG on operator skew).
                 type: boolean
               endpointPriorityClassName:
                 description: EndpointPriorityClassName (optional) overrides the priority

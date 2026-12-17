@@ -71,6 +71,15 @@ func TestLoadSystemDefaultsDisableCoreHA(t *testing.T) {
 	}
 }
 
+// TestLoadSystemDefaultsEnableDedicatedBgWorkers ensures CLI install defaults
+// opt in to dedicated BG (upstream/mini/dev); ODF sets the field via ocs-operator.
+func TestLoadSystemDefaultsEnableDedicatedBgWorkers(t *testing.T) {
+	sys := LoadSystemDefaults()
+	if !sys.Spec.EnableDedicatedBgWorkers {
+		t.Fatal("EnableDedicatedBgWorkers = false, want true for CLI LoadSystemDefaults")
+	}
+}
+
 func TestIsCorePodStale(t *testing.T) {
 	t.Parallel()
 
