@@ -484,6 +484,19 @@ func (r *Reconciler) setDesiredS3TablesEnv(c *corev1.Container) {
 	}
 }
 
+// IsN2NTLSDisabled returns true when TLS on node-to-node (N2N) traffic is disabled through the
+// NooBaa CR annotation noobaa.io/disable_n2n_tls (a testing/development knob, not for production).
+func (r *Reconciler) IsN2NTLSDisabled() bool {
+	return util.IsN2NTLSDisabled(r.NooBaa.Annotations)
+}
+
+// setDesiredN2NTLSEnv sets N2N_TLS_DISABLED=true on the container while the
+// noobaa.io/disable_n2n_tls annotation is "true", and removes it otherwise, so all
+// N2N peers (core, endpoints, bg pods and PV-pool agents) agree on the N2N scheme.
+func (r *Reconciler) setDesiredN2NTLSEnv(c *corev1.Container) {
+	util.SetN2NTLSDisabledEnv(&c.Env, r.IsN2NTLSDisabled())
+}
+
 // SetDesiredServiceSts updates the ServiceSts as desired for reconciling
 func (r *Reconciler) SetDesiredServiceSts() error {
 	if r.NooBaa.Spec.DisableLoadBalancerService {
@@ -814,6 +827,7 @@ func (r *Reconciler) setDesiredCoreEnv(c *corev1.Container) {
 	util.ApplyTLSEnvVars(&c.Env, r.NooBaa.Spec.Security.APIServerSecurity)
 
 	r.setDesiredS3TablesEnv(c)
+	r.setDesiredN2NTLSEnv(c)
 }
 
 // checks if the statefulset has parallel pod management policy
