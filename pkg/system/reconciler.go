@@ -84,8 +84,6 @@ type Reconciler struct {
 	ServiceMonitorBgWorkers   *monitoringv1.ServiceMonitor
 	BgExecutorsApp            *appsv1.Deployment
 	DefaultBgExecutorsApp     *corev1.PodSpec
-	PostgresDBConf            *corev1.ConfigMap
-	NooBaaPostgresDB          *appsv1.StatefulSet
 	ServiceMgmt               *corev1.Service
 	ServiceS3                 *corev1.Service
 	ServiceSts                *corev1.Service
@@ -96,7 +94,6 @@ type Reconciler struct {
 	ServiceVectors            *corev1.Service
 	ServiceTables             *corev1.Service
 	SecretServer              *corev1.Secret
-	SecretDB                  *corev1.Secret
 	SecretOp                  *corev1.Secret
 	SecretAdmin               *corev1.Secret
 	SecretEndpoints           *corev1.Secret
@@ -187,8 +184,6 @@ func NewReconciler(
 		ServiceBgWorkers:          util.KubeObject(bundle.File_deploy_internal_service_bg_workers_yaml).(*corev1.Service),
 		ServiceMonitorBgWorkers:   util.KubeObject(bundle.File_deploy_internal_servicemonitor_bg_workers_yaml).(*monitoringv1.ServiceMonitor),
 		BgExecutorsApp:            util.KubeObject(bundle.File_deploy_internal_deployment_bg_executors_yaml).(*appsv1.Deployment),
-		PostgresDBConf:            util.KubeObject(bundle.File_deploy_internal_configmap_postgres_db_yaml).(*corev1.ConfigMap),
-		NooBaaPostgresDB:          util.KubeObject(bundle.File_deploy_internal_statefulset_postgres_db_yaml).(*appsv1.StatefulSet),
 		ServiceDb:                 util.KubeObject(bundle.File_deploy_internal_service_db_yaml).(*corev1.Service),
 		ServiceDbPg:               util.KubeObject(bundle.File_deploy_internal_service_db_yaml).(*corev1.Service),
 		ServiceMgmt:               util.KubeObject(bundle.File_deploy_internal_service_mgmt_yaml).(*corev1.Service),
@@ -199,7 +194,6 @@ func NewReconciler(
 		ServiceVectors:            util.KubeObject(bundle.File_deploy_internal_service_vectors_yaml).(*corev1.Service),
 		ServiceTables:             util.KubeObject(bundle.File_deploy_internal_service_tables_yaml).(*corev1.Service),
 		SecretServer:              util.KubeObject(bundle.File_deploy_internal_secret_empty_yaml).(*corev1.Secret),
-		SecretDB:                  util.KubeObject(bundle.File_deploy_internal_secret_empty_yaml).(*corev1.Secret),
 		SecretOp:                  util.KubeObject(bundle.File_deploy_internal_secret_empty_yaml).(*corev1.Secret),
 		SecretAdmin:               util.KubeObject(bundle.File_deploy_internal_secret_empty_yaml).(*corev1.Secret),
 		SecretEndpoints:           util.KubeObject(bundle.File_deploy_internal_secret_empty_yaml).(*corev1.Secret),
@@ -257,8 +251,6 @@ func NewReconciler(
 	r.ServiceBgWorkers.Namespace = r.Request.Namespace
 	r.ServiceMonitorBgWorkers.Namespace = r.Request.Namespace
 	r.BgExecutorsApp.Namespace = r.Request.Namespace
-	r.PostgresDBConf.Namespace = r.Request.Namespace
-	r.NooBaaPostgresDB.Namespace = r.Request.Namespace
 	r.ServiceMgmt.Namespace = r.Request.Namespace
 	r.ServiceS3.Namespace = r.Request.Namespace
 	r.ServiceSts.Namespace = r.Request.Namespace
@@ -269,7 +261,6 @@ func NewReconciler(
 	r.ServiceVectors.Namespace = r.Request.Namespace
 	r.ServiceTables.Namespace = r.Request.Namespace
 	r.SecretServer.Namespace = r.Request.Namespace
-	r.SecretDB.Namespace = r.Request.Namespace
 	r.SecretOp.Namespace = r.Request.Namespace
 	r.SecretAdmin.Namespace = r.Request.Namespace
 	r.SecretEndpoints.Namespace = r.Request.Namespace
@@ -325,7 +316,6 @@ func NewReconciler(
 	r.ServiceBgWorkers.Name = r.Request.Name + "-bg-workers"
 	r.ServiceMonitorBgWorkers.Name = r.ServiceBgWorkers.Name + "-service-monitor"
 	r.BgExecutorsApp.Name = r.Request.Name + "-bg-executors"
-	r.NooBaaPostgresDB.Name = r.Request.Name + "-db-pg"
 	r.ServiceMgmt.Name = r.Request.Name + "-mgmt"
 	r.ServiceSyslog.Name = "noobaa-syslog"
 	r.ServiceS3.Name = "s3"
@@ -336,7 +326,6 @@ func NewReconciler(
 	r.ServiceDb.Name = r.Request.Name + "-db"
 	r.ServiceDbPg.Name = r.Request.Name + "-db-pg"
 	r.SecretServer.Name = r.Request.Name + "-server"
-	r.SecretDB.Name = r.Request.Name + "-db"
 	r.SecretOp.Name = r.Request.Name + "-operator"
 	r.SecretAdmin.Name = r.Request.Name + "-admin"
 	r.SecretEndpoints.Name = r.Request.Name + "-endpoints"
@@ -396,11 +385,6 @@ func NewReconciler(
 	r.SecretServer.StringData["jwt"] = util.RandomBase64(16)
 	r.SecretServer.StringData["server_secret"] = util.RandomHex(4)
 
-	if r.shouldReconcileStandaloneDB() {
-		r.SecretDB.StringData["user"] = "noobaa"
-		r.SecretDB.StringData["password"] = util.RandomBase64(10)
-	}
-
 	// Set STS default backing store session name
 	r.AWSSTSRoleSessionName = "noobaa-sts-default-backing-store-session"
 	// Setting default AWS STS cluster as false
@@ -441,12 +425,7 @@ func (r *Reconciler) CheckAll() {
 	util.KubeCheck(r.ServiceIam)
 	util.KubeCheck(r.ServiceSyslog)
 	util.KubeCheck(r.ServiceVectors)
-	if r.shouldReconcileStandaloneDB() {
-		util.KubeCheck(r.SecretDB)
-		util.KubeCheck(r.PostgresDBConf)
-		util.KubeCheck(r.NooBaaPostgresDB)
-		util.KubeCheck(r.ServiceDbPg)
-	} else if r.shouldReconcileCNPGCluster() {
+	if r.shouldReconcileCNPGCluster() {
 		util.KubeCheck(r.CNPGImageCatalog)
 		util.KubeCheck(r.CNPGCluster)
 	}
@@ -606,22 +585,12 @@ func (r *Reconciler) Reconcile() (res reconcile.Result, reconcileErr error) {
 			log.Warnf("⏳ Temporary Error: %s", err)
 		}
 	} else {
-		// Postgres upgrade failure workaround
-		// if the system reconciliation has no other error, but the postgres image is still postresql-12 image, set the status to Rejected
-		if IsPostgresql12Image(r.NooBaaPostgresDB.Spec.Template.Spec.Containers[0].Image) {
-			r.SetPhase(nbv1.SystemPhaseRejected,
-				"PostgresImageVersion",
-				"Noobaa is using Postgresql-12 which indicates a failure to upgrade to Postgresql-15. Please contact support.")
-			log.Errorf("❌ Postgres image version is set to postgresql-12. Indicates a failure to upgrade to Postgresql-15. Please contact support.")
-		} else {
-			r.SetPhase(
-				nbv1.SystemPhaseReady,
-				"SystemPhaseReady",
-				"noobaa operator completed reconcile - system is ready",
-			)
-			log.Infof("✅ Done")
-		}
-
+		r.SetPhase(
+			nbv1.SystemPhaseReady,
+			"SystemPhaseReady",
+			"noobaa operator completed reconcile - system is ready",
+		)
+		log.Infof("✅ Done")
 	}
 
 	// if updateStatus will fail to update the CR for any reason we will continue to requeue the reconcile
@@ -842,11 +811,6 @@ func (r *Reconciler) reconcileObjectAndGetResult(obj client.Object, desiredFunc 
 
 	r.Logger.Infof("ReconcileObject: Done - %s %s %s %s", op, gvk.Kind, objMeta.GetName(), objMeta.GetSelfLink())
 	return op, nil
-}
-
-// isObjectWasUpdated check if object has been updated based on reconcile object result
-func (r *Reconciler) isObjectUpdated(result controllerutil.OperationResult) bool {
-	return result != controllerutil.OperationResultNone && result != controllerutil.OperationResultUpdatedStatusOnly
 }
 
 // Own sets the object owner references to the noobaa system
