@@ -772,6 +772,10 @@ const (
 
 	// AlertmanagerHostOverride is Annotation name for overriding the alertmanager host, in the format https://<alertmanager-host>:<port>
 	AlertmanagerHostOverride = "noobaa.io/alertmanager_host_override"
+
+	// DisableTenantAdmissionPolicy is a boolean Annotation name for removing the CVE-2026-133354
+	// ValidatingAdmissionPolicies that restrict tenant BucketClasses and ObjectBucketClaims.
+	DisableTenantAdmissionPolicy = "noobaa.io/disable_tenant_admission_policy"
 )
 
 // DBTypes is a string enum type for specify the types of DB that are supported.
