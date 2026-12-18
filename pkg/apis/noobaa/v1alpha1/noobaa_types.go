@@ -539,6 +539,10 @@ const (
 
 	// SkipTopologyConstraints is Annotation name for disabling default topology Constraints
 	SkipTopologyConstraints = "noobaa.io/skip_topology_spread_constraints"
+
+	// DisableTenantAdmissionPolicy is a boolean Annotation name for removing the CVE-2026-133354
+	// ValidatingAdmissionPolicies that restrict tenant BucketClasses and ObjectBucketClaims.
+	DisableTenantAdmissionPolicy = "noobaa.io/disable_tenant_admission_policy"
 )
 
 // DBTypes is a string enum type for specify the types of DB that are supported.
