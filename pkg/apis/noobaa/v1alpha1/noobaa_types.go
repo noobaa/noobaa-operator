@@ -896,6 +896,10 @@ const (
 	// AlertmanagerHostOverride is Annotation name for overriding the alertmanager host, in the format https://<alertmanager-host>:<port>
 	AlertmanagerHostOverride = "noobaa.io/alertmanager_host_override"
 
+	// DisableTenantAdmissionPolicy is a boolean Annotation name for removing the CVE-2026-133354
+	// ValidatingAdmissionPolicies that restrict tenant BucketClasses and ObjectBucketClaims.
+	DisableTenantAdmissionPolicy = "noobaa.io/disable_tenant_admission_policy"
+
 	// PVCAccessModeRWO is a boolean Annotation name for overriding the NooBaa PVC access mode.
 	// If set to true, the PVC access mode will be set to ReadWriteOnce.
 	PVCAccessModeRWO = "noobaa.io/pvc_access_mode_rwo"

@@ -1,0 +1,132 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: mcg-restrict-objectbucketclaims
+  labels:
+    app: noobaa
+    noobaa.io/tenant-admission-policy: "true"
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["objectbucket.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["objectbucketclaims"]
+        scope: Namespaced
+  variables:
+    # The operator replaces the expressions of the next four variables with map literals
+    # computed from the BucketClasses and StorageClasses in the cluster.
+    # BucketClasses in the NooBaa namespace that tenants may use without an allow-list entry.
+    - name: safeBucketClasses
+      expression: "{}"
+    # "<namespace>/<name>" of every BucketClass outside the NooBaa namespace.
+    - name: tenantBucketClasses
+      expression: "{}"
+    # NooBaa OBC StorageClass name -> its "bucketclass" parameter.
+    - name: storageClassBucketClass
+      expression: "{}"
+    # NooBaa OBC StorageClasses that grant access to an existing bucket ("bucketName" parameter).
+    - name: brownfieldStorageClasses
+      expression: "{}"
+    - name: isUpdate
+      expression: "request.operation == 'UPDATE'"
+    - name: hasParams
+      expression: "has(params.data)"
+    - name: privileged
+      expression: >-
+        variables.hasParams && 'privilegedObcNamespaces' in params.data &&
+        params.data['privilegedObcNamespaces'].split(',').exists(n, n.trim() == request.namespace)
+    - name: newHasCfg
+      expression: "has(object.spec) && has(object.spec.additionalConfig)"
+    - name: oldHasCfg
+      expression: "variables.isUpdate && has(oldObject.spec) && has(oldObject.spec.additionalConfig)"
+    - name: newNsfs
+      expression: "variables.newHasCfg && 'nsfsAccountConfig' in object.spec.additionalConfig ? object.spec.additionalConfig['nsfsAccountConfig'] : ''"
+    - name: oldNsfs
+      expression: "variables.oldHasCfg && 'nsfsAccountConfig' in oldObject.spec.additionalConfig ? oldObject.spec.additionalConfig['nsfsAccountConfig'] : ''"
+    - name: newPath
+      expression: "variables.newHasCfg && 'path' in object.spec.additionalConfig ? object.spec.additionalConfig['path'] : ''"
+    - name: oldPath
+      expression: "variables.oldHasCfg && 'path' in oldObject.spec.additionalConfig ? oldObject.spec.additionalConfig['path'] : ''"
+    - name: newRepl
+      expression: "variables.newHasCfg && 'replicationPolicy' in object.spec.additionalConfig ? object.spec.additionalConfig['replicationPolicy'] : ''"
+    - name: oldRepl
+      expression: "variables.oldHasCfg && 'replicationPolicy' in oldObject.spec.additionalConfig ? oldObject.spec.additionalConfig['replicationPolicy'] : ''"
+    - name: newBC
+      expression: "variables.newHasCfg && 'bucketclass' in object.spec.additionalConfig ? object.spec.additionalConfig['bucketclass'] : ''"
+    - name: oldBC
+      expression: "variables.oldHasCfg && 'bucketclass' in oldObject.spec.additionalConfig ? oldObject.spec.additionalConfig['bucketclass'] : ''"
+    - name: newSC
+      expression: "has(object.spec) && has(object.spec.storageClassName) ? object.spec.storageClassName : ''"
+    - name: oldSC
+      expression: "variables.isUpdate && has(oldObject.spec) && has(oldObject.spec.storageClassName) ? oldObject.spec.storageClassName : ''"
+    - name: newOB
+      expression: "has(object.spec) && has(object.spec.objectBucketName) ? object.spec.objectBucketName : ''"
+    - name: oldOB
+      expression: "variables.isUpdate && has(oldObject.spec) && has(oldObject.spec.objectBucketName) ? oldObject.spec.objectBucketName : ''"
+    - name: scPinned
+      expression: "variables.newSC != '' && variables.hasParams && ('storageclass.' + variables.newSC) in params.data"
+    - name: scPinAllows
+      expression: >-
+        variables.scPinned &&
+        params.data['storageclass.' + variables.newSC].split(',').exists(n, n.trim() == request.namespace || n.trim() == '*')
+    # The BucketClass the provisioner will resolve: the OBC's, else the StorageClass's.
+    - name: effBC
+      expression: >-
+        variables.newBC != '' ? variables.newBC :
+        (variables.newSC in variables.storageClassBucketClass ? string(variables.storageClassBucketClass[variables.newSC]) : '')
+    # The provisioner looks the BucketClass up in the OBC namespace before the NooBaa namespace.
+    - name: localBC
+      expression: "variables.effBC != '' && (request.namespace + '/' + variables.effBC) in variables.tenantBucketClasses"
+    - name: bcNsAllowed
+      expression: >-
+        variables.hasParams && 'bucketclassNamespaces' in params.data &&
+        params.data['bucketclassNamespaces'].split(',').exists(n, n.trim() == request.namespace)
+    - name: bcPinned
+      expression: "variables.effBC != '' && variables.hasParams && ('bucketclass.' + variables.effBC) in params.data"
+    - name: bcPinAllows
+      expression: >-
+        variables.bcPinned &&
+        params.data['bucketclass.' + variables.effBC].split(',').exists(n, n.trim() == request.namespace || n.trim() == '*')
+  validations:
+    - expression: "variables.privileged || variables.newNsfs == '' || (variables.isUpdate && variables.newNsfs == variables.oldNsfs)"
+      message: "additionalConfig.nsfsAccountConfig is not allowed on ObjectBucketClaims in this namespace (see ConfigMap mcg-tenant-allowlist, CVE-2026-133354)."
+      reason: Forbidden
+    - expression: "variables.privileged || variables.newPath == '' || (variables.isUpdate && variables.newPath == variables.oldPath)"
+      message: "additionalConfig.path is not allowed on ObjectBucketClaims in this namespace (see ConfigMap mcg-tenant-allowlist, CVE-2026-133354)."
+      reason: Forbidden
+    - expression: "variables.privileged || variables.newRepl == '' || (variables.isUpdate && variables.newRepl == variables.oldRepl)"
+      message: "additionalConfig.replicationPolicy is not allowed on ObjectBucketClaims in this namespace (see ConfigMap mcg-tenant-allowlist, CVE-2026-133354)."
+      reason: Forbidden
+    - expression: >-
+        (variables.isUpdate && variables.newSC == variables.oldSC) ||
+        (variables.scPinned ? variables.scPinAllows : !(variables.newSC in variables.brownfieldStorageClasses))
+      message: "This StorageClass is not approved for ObjectBucketClaims in this namespace (see ConfigMap mcg-tenant-allowlist, CVE-2026-133354)."
+      messageExpression: >-
+        'StorageClass ' + variables.newSC + ' is not approved for ObjectBucketClaims in namespace ' + request.namespace +
+        '. A cluster administrator can allow it with a storageclass.' + variables.newSC +
+        ' entry in ConfigMap mcg-tenant-allowlist (CVE-2026-133354).'
+      reason: Forbidden
+    - expression: >-
+        variables.effBC == '' ||
+        (variables.isUpdate && variables.newBC == variables.oldBC && variables.newSC == variables.oldSC) ||
+        (variables.localBC ? variables.bcNsAllowed :
+          ((variables.newBC == '' && variables.scPinAllows) ||
+           (variables.bcPinned ? variables.bcPinAllows : variables.effBC in variables.safeBucketClasses)))
+      message: "This BucketClass is not approved for ObjectBucketClaims in this namespace (see ConfigMap mcg-tenant-allowlist, CVE-2026-133354)."
+      messageExpression: >-
+        'BucketClass ' + variables.effBC + ' is not approved for ObjectBucketClaims in namespace ' + request.namespace +
+        (variables.localBC ? ' (it resolves to a BucketClass in that namespace).' :
+          '. A cluster administrator can allow it with a bucketclass.' + variables.effBC +
+          ' entry in ConfigMap mcg-tenant-allowlist (CVE-2026-133354).')
+      reason: Forbidden
+    - expression: >-
+        variables.newOB == '' ||
+        variables.newOB == 'obc-' + request.namespace + '-' + object.metadata.name ||
+        (variables.isUpdate && variables.newOB == variables.oldOB)
+      message: "spec.objectBucketName may not reference another ObjectBucket (CVE-2026-133354)."
+      reason: Forbidden
