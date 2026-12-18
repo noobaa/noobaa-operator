@@ -1,0 +1,64 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: mcg-restrict-bucketclasses
+  labels:
+    app: noobaa
+    noobaa.io/tenant-admission-policy: "true"
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["noobaa.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["bucketclasses"]
+        scope: Namespaced
+  variables:
+    # The operator replaces this expression with the username of its service account.
+    - name: operatorUser
+      expression: "''"
+    - name: nsAllowed
+      expression: >-
+        has(params.data) && 'bucketclassNamespaces' in params.data &&
+        params.data['bucketclassNamespaces'].split(',').exists(n, n.trim() == request.namespace)
+    - name: isUpdate
+      expression: "request.operation == 'UPDATE'"
+    - name: specUnchanged
+      expression: >-
+        variables.isUpdate &&
+        ((!has(object.spec) && !has(oldObject.spec)) ||
+         (has(object.spec) && has(oldObject.spec) && object.spec == oldObject.spec))
+    - name: newOwnerLabel
+      expression: "has(object.metadata.labels) && 'noobaa-operator' in object.metadata.labels ? object.metadata.labels['noobaa-operator'] : ''"
+    - name: oldOwnerLabel
+      expression: "variables.isUpdate && has(oldObject.metadata.labels) && 'noobaa-operator' in oldObject.metadata.labels ? oldObject.metadata.labels['noobaa-operator'] : ''"
+    - name: labelsUnchanged
+      expression: >-
+        variables.isUpdate &&
+        ((!has(object.metadata.labels) && !has(oldObject.metadata.labels)) ||
+         (has(object.metadata.labels) && has(oldObject.metadata.labels) && object.metadata.labels == oldObject.metadata.labels))
+    - name: finalizersUnchanged
+      expression: >-
+        variables.isUpdate &&
+        ((!has(object.metadata.finalizers) && !has(oldObject.metadata.finalizers)) ||
+         (has(object.metadata.finalizers) && has(oldObject.metadata.finalizers) && object.metadata.finalizers == oldObject.metadata.finalizers))
+    - name: deleting
+      expression: "has(object.metadata.deletionTimestamp)"
+  validations:
+    - expression: "variables.nsAllowed || variables.specUnchanged"
+      message: "BucketClasses may only be created or modified in the NooBaa namespace (see ConfigMap mcg-tenant-allowlist, CVE-2026-133354)."
+      reason: Forbidden
+    - expression: "variables.nsAllowed || variables.newOwnerLabel == variables.oldOwnerLabel || variables.newOwnerLabel == ''"
+      message: "The noobaa-operator label may not be added or changed on BucketClasses outside the NooBaa namespace (see ConfigMap mcg-tenant-allowlist, CVE-2026-133354)."
+      reason: Forbidden
+    # Label and finalizer changes trigger a reconcile of a BucketClass that has the noobaa-operator label.
+    - expression: >-
+        variables.nsAllowed || variables.oldOwnerLabel == '' || variables.newOwnerLabel == '' ||
+        variables.deleting || request.userInfo.username == variables.operatorUser ||
+        (variables.labelsUnchanged && variables.finalizersUnchanged)
+      message: "Labels and finalizers of BucketClasses with the noobaa-operator label may not be changed outside the NooBaa namespace. Remove the noobaa-operator label or delete the BucketClass (CVE-2026-133354)."
+      reason: Forbidden
