@@ -2,7 +2,7 @@ package bundle
 
 const Version = "6.1.0"
 
-const Sha256_deploy_cluster_role_yaml = "cd87505dddb5585e2cc511c7b58c119dc22a121c44ae71916218a984c16edb50"
+const Sha256_deploy_cluster_role_yaml = "143ee90f38e87099cf6c1a3e2c71dd37fe96f2dbb6687f41ef550e4c23a2bb50"
 
 const File_deploy_cluster_role_yaml = `apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -91,15 +91,31 @@ rules:
       - get
       - update
       - list
+  # Restricted to the policies owned by the operator (see pkg/tenantpolicy).
+  # They are written with server-side apply, which is a patch request.
   - apiGroups:
       - admissionregistration.k8s.io
     resources:
       - validatingadmissionpolicies
-      - validatingadmissionpolicybindings
+    resourceNames:
+      - mcg-restrict-bucketclasses
+      - mcg-restrict-objectbucketclaims
     verbs:
       - get
       - create
-      - update
+      - patch
+      - delete
+  - apiGroups:
+      - admissionregistration.k8s.io
+    resources:
+      - validatingadmissionpolicybindings
+    resourceNames:
+      - mcg-restrict-bucketclasses-binding
+      - mcg-restrict-objectbucketclaims-binding
+    verbs:
+      - get
+      - create
+      - patch
       - delete
   - apiGroups:
       - security.openshift.io

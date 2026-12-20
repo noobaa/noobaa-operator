@@ -21,8 +21,11 @@ import (
 	storagev1 "k8s.io/api/storage/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/discovery"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
@@ -35,6 +38,9 @@ const (
 
 	hashAnnotation  = "noobaa.io/tenant-admission-policy-hash"
 	ownerAnnotation = "noobaa.io/tenant-admission-policy-namespace"
+
+	// fieldOwner is the server-side apply field manager of the policies
+	fieldOwner = "noobaa-operator"
 )
 
 var (
@@ -198,7 +204,7 @@ func (r *Reconciler) apply(ctx context.Context, desired client.Object) (string, 
 	err = r.APIReader.Get(ctx, client.ObjectKeyFromObject(desired), current)
 	if errors.IsNotFound(err) {
 		r.Logger.Infof("Creating %T %s", desired, desired.GetName())
-		return "", r.Client.Create(ctx, desired)
+		return "", r.serverSideApply(ctx, desired)
 	}
 	if err != nil {
 		return "", err
@@ -214,8 +220,27 @@ func (r *Reconciler) apply(ctx context.Context, desired client.Object) (string, 
 	} else {
 		r.Logger.Infof("Updating %T %s", desired, desired.GetName())
 	}
-	desired.SetResourceVersion(current.GetResourceVersion())
-	return "", r.Client.Update(ctx, desired)
+	return "", r.serverSideApply(ctx, desired)
+}
+
+// serverSideApply applies the object with server-side apply, so the operator only needs the
+// patch verb on the named policy objects. The operator takes over fields set by another manager.
+func (r *Reconciler) serverSideApply(ctx context.Context, obj client.Object) error {
+	content, err := runtime.DefaultUnstructuredConverter.ToUnstructured(obj)
+	if err != nil {
+		return err
+	}
+	u := &unstructured.Unstructured{Object: content}
+	gvk, err := apiutil.GVKForObject(obj, r.Client.Scheme())
+	if err != nil {
+		return err
+	}
+	u.SetGroupVersionKind(gvk)
+	// Zero values that the typed object serializes, but that must not be part of the apply
+	unstructured.RemoveNestedField(u.Object, "metadata", "creationTimestamp")
+	unstructured.RemoveNestedField(u.Object, "status")
+	return r.Client.Apply(ctx, client.ApplyConfigurationFromUnstructured(u),
+		client.FieldOwner(fieldOwner), client.ForceOwnership)
 }
 
 // otherOwner returns the namespace of another NooBaa system that manages the object
