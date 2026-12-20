@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mcg-tenant-allowlist
+  namespace: placeholder
+  labels:
+    app: noobaa
+data:
+  # Comma-separated namespaces (besides the NooBaa namespace) allowed to create/modify BucketClasses.
+  bucketclassNamespaces: ""
+  # Comma-separated namespaces allowed to set additionalConfig nsfsAccountConfig / path / replicationPolicy on OBCs.
+  privilegedObcNamespaces: ""
+  # Optional entries, "*" means all namespaces and "" means no tenant namespace:
+  # bucketclass.<bucketclass-name>: "<ns1>,<ns2>"
+  # storageclass.<storageclass-name>: "<ns1>,<ns2>"

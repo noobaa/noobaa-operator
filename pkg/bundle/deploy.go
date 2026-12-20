@@ -2,7 +2,7 @@ package bundle
 
 const Version = "6.0.0"
 
-const Sha256_deploy_cluster_role_yaml = "9c0ac29295c67349acc345029b8b2e3de01a512d5dc92e31b17938b52f41c60d"
+const Sha256_deploy_cluster_role_yaml = "69714b749946fde076f3e4f046dae431ea62468dcb6e7cc0cc86295ab5c02f67"
 
 const File_deploy_cluster_role_yaml = `apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -91,6 +91,32 @@ rules:
       - get
       - update
       - list
+  # Restricted to the policies owned by the operator (see pkg/tenantpolicy).
+  # They are written with server-side apply, which is a patch request.
+  - apiGroups:
+      - admissionregistration.k8s.io
+    resources:
+      - validatingadmissionpolicies
+    resourceNames:
+      - mcg-restrict-bucketclasses
+      - mcg-restrict-objectbucketclaims
+    verbs:
+      - get
+      - create
+      - patch
+      - delete
+  - apiGroups:
+      - admissionregistration.k8s.io
+    resources:
+      - validatingadmissionpolicybindings
+    resourceNames:
+      - mcg-restrict-bucketclasses-binding
+      - mcg-restrict-objectbucketclaims-binding
+    verbs:
+      - get
+      - create
+      - patch
+      - delete
   - apiGroups:
       - security.openshift.io
     resources:
@@ -4371,6 +4397,25 @@ data:
     shared_preload_libraries = 'pg_stat_statements'
 `
 
+const Sha256_deploy_internal_configmap_tenant_allowlist_yaml = "2ea6471bc535dd14f869c8c61c47a6eedb19a10c75575e701bd227d897e94471"
+
+const File_deploy_internal_configmap_tenant_allowlist_yaml = `apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mcg-tenant-allowlist
+  namespace: placeholder
+  labels:
+    app: noobaa
+data:
+  # Comma-separated namespaces (besides the NooBaa namespace) allowed to create/modify BucketClasses.
+  bucketclassNamespaces: ""
+  # Comma-separated namespaces allowed to set additionalConfig nsfsAccountConfig / path / replicationPolicy on OBCs.
+  privilegedObcNamespaces: ""
+  # Optional entries, "*" means all namespaces and "" means no tenant namespace:
+  # bucketclass.<bucketclass-name>: "<ns1>,<ns2>"
+  # storageclass.<storageclass-name>: "<ns1>,<ns2>"
+`
+
 const Sha256_deploy_internal_deployment_endpoint_yaml = "e55babcc37ae8d7b038ec9394184c1ec8458309cc2511cd5d514bb58bc763993"
 
 const File_deploy_internal_deployment_endpoint_yaml = `apiVersion: apps/v1
@@ -6236,6 +6281,258 @@ const File_deploy_internal_text_system_status_readme_rejected_tmpl = `
 
 	NooBaa Core Version:     {{.CoreVersion}}
 	NooBaa Operator Version: {{.OperatorVersion}}
+`
+
+const Sha256_deploy_internal_vap_binding_restrict_bucketclasses_yaml = "797ccea1845fbcb5370e78efe647fae9d89cb63929056bc6fda6bb741c6fc1f2"
+
+const File_deploy_internal_vap_binding_restrict_bucketclasses_yaml = `apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: mcg-restrict-bucketclasses-binding
+  labels:
+    app: noobaa
+    noobaa.io/tenant-admission-policy: "true"
+spec:
+  policyName: mcg-restrict-bucketclasses
+  validationActions: ["Deny"]
+  paramRef:
+    name: mcg-tenant-allowlist
+    namespace: placeholder
+    parameterNotFoundAction: Allow
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: ["placeholder"]
+`
+
+const Sha256_deploy_internal_vap_binding_restrict_objectbucketclaims_yaml = "864923334717ff70cdfdf666135ba1a5bc860f12826e8b36e51f196e9c8c79b8"
+
+const File_deploy_internal_vap_binding_restrict_objectbucketclaims_yaml = `apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: mcg-restrict-objectbucketclaims-binding
+  labels:
+    app: noobaa
+    noobaa.io/tenant-admission-policy: "true"
+spec:
+  policyName: mcg-restrict-objectbucketclaims
+  validationActions: ["Deny"]
+  paramRef:
+    name: mcg-tenant-allowlist
+    namespace: placeholder
+    parameterNotFoundAction: Allow
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: ["placeholder"]
+`
+
+const Sha256_deploy_internal_vap_restrict_bucketclasses_yaml = "ecdd3bd70af72d4736865519f88e23cb3762baf3260935a5bf4a925d2b27eab5"
+
+const File_deploy_internal_vap_restrict_bucketclasses_yaml = `apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: mcg-restrict-bucketclasses
+  labels:
+    app: noobaa
+    noobaa.io/tenant-admission-policy: "true"
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["noobaa.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["bucketclasses"]
+        scope: Namespaced
+  variables:
+    # The operator replaces this expression with the username of its service account.
+    - name: operatorUser
+      expression: "''"
+    - name: nsAllowed
+      expression: >-
+        has(params.data) && 'bucketclassNamespaces' in params.data &&
+        params.data['bucketclassNamespaces'].split(',').exists(n, n.trim() == request.namespace)
+    - name: isUpdate
+      expression: "request.operation == 'UPDATE'"
+    - name: specUnchanged
+      expression: >-
+        variables.isUpdate &&
+        ((!has(object.spec) && !has(oldObject.spec)) ||
+         (has(object.spec) && has(oldObject.spec) && object.spec == oldObject.spec))
+    - name: newOwnerLabel
+      expression: "has(object.metadata.labels) && 'noobaa-operator' in object.metadata.labels ? object.metadata.labels['noobaa-operator'] : ''"
+    - name: oldOwnerLabel
+      expression: "variables.isUpdate && has(oldObject.metadata.labels) && 'noobaa-operator' in oldObject.metadata.labels ? oldObject.metadata.labels['noobaa-operator'] : ''"
+    - name: labelsUnchanged
+      expression: >-
+        variables.isUpdate &&
+        ((!has(object.metadata.labels) && !has(oldObject.metadata.labels)) ||
+         (has(object.metadata.labels) && has(oldObject.metadata.labels) && object.metadata.labels == oldObject.metadata.labels))
+    - name: finalizersUnchanged
+      expression: >-
+        variables.isUpdate &&
+        ((!has(object.metadata.finalizers) && !has(oldObject.metadata.finalizers)) ||
+         (has(object.metadata.finalizers) && has(oldObject.metadata.finalizers) && object.metadata.finalizers == oldObject.metadata.finalizers))
+    - name: deleting
+      expression: "has(object.metadata.deletionTimestamp)"
+  validations:
+    - expression: "variables.nsAllowed || variables.specUnchanged"
+      message: "BucketClasses may only be created or modified in the NooBaa namespace (see ConfigMap mcg-tenant-allowlist, CVE-2026-133354)."
+      reason: Forbidden
+    - expression: "variables.nsAllowed || variables.newOwnerLabel == variables.oldOwnerLabel || variables.newOwnerLabel == ''"
+      message: "The noobaa-operator label may not be added or changed on BucketClasses outside the NooBaa namespace (see ConfigMap mcg-tenant-allowlist, CVE-2026-133354)."
+      reason: Forbidden
+    # Label and finalizer changes trigger a reconcile of a BucketClass that has the noobaa-operator label.
+    - expression: >-
+        variables.nsAllowed || variables.oldOwnerLabel == '' || variables.newOwnerLabel == '' ||
+        variables.deleting || request.userInfo.username == variables.operatorUser ||
+        (variables.labelsUnchanged && variables.finalizersUnchanged)
+      message: "Labels and finalizers of BucketClasses with the noobaa-operator label may not be changed outside the NooBaa namespace. Remove the noobaa-operator label or delete the BucketClass (CVE-2026-133354)."
+      reason: Forbidden
+`
+
+const Sha256_deploy_internal_vap_restrict_objectbucketclaims_yaml = "e3a7a237acd12d90950ac4fe171ce42013cd96caba7ebcc13f73216a1e3aa98e"
+
+const File_deploy_internal_vap_restrict_objectbucketclaims_yaml = `apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: mcg-restrict-objectbucketclaims
+  labels:
+    app: noobaa
+    noobaa.io/tenant-admission-policy: "true"
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["objectbucket.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["objectbucketclaims"]
+        scope: Namespaced
+  variables:
+    # The operator replaces the expressions of the next four variables with map literals
+    # computed from the BucketClasses and StorageClasses in the cluster.
+    # BucketClasses in the NooBaa namespace that tenants may use without an allow-list entry.
+    - name: safeBucketClasses
+      expression: "{}"
+    # "<namespace>/<name>" of every BucketClass outside the NooBaa namespace.
+    - name: tenantBucketClasses
+      expression: "{}"
+    # NooBaa OBC StorageClass name -> its "bucketclass" parameter.
+    - name: storageClassBucketClass
+      expression: "{}"
+    # NooBaa OBC StorageClasses that grant access to an existing bucket ("bucketName" parameter).
+    - name: brownfieldStorageClasses
+      expression: "{}"
+    - name: isUpdate
+      expression: "request.operation == 'UPDATE'"
+    - name: hasParams
+      expression: "has(params.data)"
+    - name: privileged
+      expression: >-
+        variables.hasParams && 'privilegedObcNamespaces' in params.data &&
+        params.data['privilegedObcNamespaces'].split(',').exists(n, n.trim() == request.namespace)
+    - name: newHasCfg
+      expression: "has(object.spec) && has(object.spec.additionalConfig)"
+    - name: oldHasCfg
+      expression: "variables.isUpdate && has(oldObject.spec) && has(oldObject.spec.additionalConfig)"
+    - name: newNsfs
+      expression: "variables.newHasCfg && 'nsfsAccountConfig' in object.spec.additionalConfig ? object.spec.additionalConfig['nsfsAccountConfig'] : ''"
+    - name: oldNsfs
+      expression: "variables.oldHasCfg && 'nsfsAccountConfig' in oldObject.spec.additionalConfig ? oldObject.spec.additionalConfig['nsfsAccountConfig'] : ''"
+    - name: newPath
+      expression: "variables.newHasCfg && 'path' in object.spec.additionalConfig ? object.spec.additionalConfig['path'] : ''"
+    - name: oldPath
+      expression: "variables.oldHasCfg && 'path' in oldObject.spec.additionalConfig ? oldObject.spec.additionalConfig['path'] : ''"
+    - name: newRepl
+      expression: "variables.newHasCfg && 'replicationPolicy' in object.spec.additionalConfig ? object.spec.additionalConfig['replicationPolicy'] : ''"
+    - name: oldRepl
+      expression: "variables.oldHasCfg && 'replicationPolicy' in oldObject.spec.additionalConfig ? oldObject.spec.additionalConfig['replicationPolicy'] : ''"
+    - name: newBC
+      expression: "variables.newHasCfg && 'bucketclass' in object.spec.additionalConfig ? object.spec.additionalConfig['bucketclass'] : ''"
+    - name: oldBC
+      expression: "variables.oldHasCfg && 'bucketclass' in oldObject.spec.additionalConfig ? oldObject.spec.additionalConfig['bucketclass'] : ''"
+    - name: newSC
+      expression: "has(object.spec) && has(object.spec.storageClassName) ? object.spec.storageClassName : ''"
+    - name: oldSC
+      expression: "variables.isUpdate && has(oldObject.spec) && has(oldObject.spec.storageClassName) ? oldObject.spec.storageClassName : ''"
+    - name: newOB
+      expression: "has(object.spec) && has(object.spec.objectBucketName) ? object.spec.objectBucketName : ''"
+    - name: oldOB
+      expression: "variables.isUpdate && has(oldObject.spec) && has(oldObject.spec.objectBucketName) ? oldObject.spec.objectBucketName : ''"
+    - name: scPinned
+      expression: "variables.newSC != '' && variables.hasParams && ('storageclass.' + variables.newSC) in params.data"
+    - name: scPinAllows
+      expression: >-
+        variables.scPinned &&
+        params.data['storageclass.' + variables.newSC].split(',').exists(n, n.trim() == request.namespace || n.trim() == '*')
+    # The BucketClass the provisioner will resolve: the OBC's, else the StorageClass's.
+    - name: effBC
+      expression: >-
+        variables.newBC != '' ? variables.newBC :
+        (variables.newSC in variables.storageClassBucketClass ? string(variables.storageClassBucketClass[variables.newSC]) : '')
+    # The provisioner looks the BucketClass up in the OBC namespace before the NooBaa namespace.
+    - name: localBC
+      expression: "variables.effBC != '' && (request.namespace + '/' + variables.effBC) in variables.tenantBucketClasses"
+    - name: bcNsAllowed
+      expression: >-
+        variables.hasParams && 'bucketclassNamespaces' in params.data &&
+        params.data['bucketclassNamespaces'].split(',').exists(n, n.trim() == request.namespace)
+    - name: bcPinned
+      expression: "variables.effBC != '' && variables.hasParams && ('bucketclass.' + variables.effBC) in params.data"
+    - name: bcPinAllows
+      expression: >-
+        variables.bcPinned &&
+        params.data['bucketclass.' + variables.effBC].split(',').exists(n, n.trim() == request.namespace || n.trim() == '*')
+  validations:
+    - expression: "variables.privileged || variables.newNsfs == '' || (variables.isUpdate && variables.newNsfs == variables.oldNsfs)"
+      message: "additionalConfig.nsfsAccountConfig is not allowed on ObjectBucketClaims in this namespace (see ConfigMap mcg-tenant-allowlist, CVE-2026-133354)."
+      reason: Forbidden
+    - expression: "variables.privileged || variables.newPath == '' || (variables.isUpdate && variables.newPath == variables.oldPath)"
+      message: "additionalConfig.path is not allowed on ObjectBucketClaims in this namespace (see ConfigMap mcg-tenant-allowlist, CVE-2026-133354)."
+      reason: Forbidden
+    - expression: "variables.privileged || variables.newRepl == '' || (variables.isUpdate && variables.newRepl == variables.oldRepl)"
+      message: "additionalConfig.replicationPolicy is not allowed on ObjectBucketClaims in this namespace (see ConfigMap mcg-tenant-allowlist, CVE-2026-133354)."
+      reason: Forbidden
+    - expression: >-
+        (variables.isUpdate && variables.newSC == variables.oldSC) ||
+        (variables.scPinned ? variables.scPinAllows : !(variables.newSC in variables.brownfieldStorageClasses))
+      message: "This StorageClass is not approved for ObjectBucketClaims in this namespace (see ConfigMap mcg-tenant-allowlist, CVE-2026-133354)."
+      messageExpression: >-
+        'StorageClass ' + variables.newSC + ' is not approved for ObjectBucketClaims in namespace ' + request.namespace +
+        '. A cluster administrator can allow it with a storageclass.' + variables.newSC +
+        ' entry in ConfigMap mcg-tenant-allowlist (CVE-2026-133354).'
+      reason: Forbidden
+    - expression: >-
+        variables.effBC == '' ||
+        (variables.isUpdate && variables.newBC == variables.oldBC && variables.newSC == variables.oldSC) ||
+        (variables.localBC ? variables.bcNsAllowed :
+          ((variables.newBC == '' && variables.scPinAllows) ||
+           (variables.bcPinned ? variables.bcPinAllows : variables.effBC in variables.safeBucketClasses)))
+      message: "This BucketClass is not approved for ObjectBucketClaims in this namespace (see ConfigMap mcg-tenant-allowlist, CVE-2026-133354)."
+      messageExpression: >-
+        'BucketClass ' + variables.effBC + ' is not approved for ObjectBucketClaims in namespace ' + request.namespace +
+        (variables.localBC ? ' (it resolves to a BucketClass in that namespace).' :
+          '. A cluster administrator can allow it with a bucketclass.' + variables.effBC +
+          ' entry in ConfigMap mcg-tenant-allowlist (CVE-2026-133354).')
+      reason: Forbidden
+    - expression: >-
+        variables.newOB == '' ||
+        variables.newOB == 'obc-' + request.namespace + '-' + object.metadata.name ||
+        (variables.isUpdate && variables.newOB == variables.oldOB)
+      message: "spec.objectBucketName may not reference another ObjectBucket (CVE-2026-133354)."
+      reason: Forbidden
 `
 
 const Sha256_deploy_job_analyze_resource_yml = "679a4e5b63548cab5a3efdc44b4d21ff5709c8f2f4e48438cba077c9c7a14785"
