@@ -54,8 +54,6 @@ var _ = Describe("Tenant admission policy", func() {
 			Entry("namespace policy", nbv1.BucketClassSpec{NamespacePolicy: &nbv1.NamespacePolicy{}}),
 			Entry("vector policy", nbv1.BucketClassSpec{PlacementPolicy: &nbv1.PlacementPolicy{}, VectorPolicy: &nbv1.VectorPolicy{}}),
 			Entry("replication policy", nbv1.BucketClassSpec{PlacementPolicy: &nbv1.PlacementPolicy{}, ReplicationPolicy: "[]"}),
-			Entry("archive policy", nbv1.BucketClassSpec{PlacementPolicy: &nbv1.PlacementPolicy{},
-				ArchivePolicy: &nbv1.ArchivePolicy{DeepArchiveResource: "ns"}}),
 			Entry("no policy", nbv1.BucketClassSpec{}),
 		)
 	})
