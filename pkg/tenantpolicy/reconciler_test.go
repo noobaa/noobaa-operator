@@ -5,7 +5,7 @@ import (
 
 	nbv1 "github.com/noobaa/noobaa-operator/v5/pkg/apis/noobaa/v1alpha1"
 	"github.com/noobaa/noobaa-operator/v5/pkg/options"
-	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
 
 	admissionv1 "k8s.io/api/admissionregistration/v1"
@@ -16,8 +16,27 @@ import (
 	"k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
+
+// emulateServerSideApply makes the fake client create or replace the object for apply patches,
+// because the fake client of this controller-runtime version does not support server-side apply.
+func emulateServerSideApply(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+	if patch.Type() != types.ApplyPatchType {
+		return c.Patch(ctx, obj, patch, opts...)
+	}
+	current := obj.DeepCopyObject().(client.Object)
+	err := c.Get(ctx, client.ObjectKeyFromObject(obj), current)
+	if errors.IsNotFound(err) {
+		return c.Create(ctx, obj)
+	}
+	if err != nil {
+		return err
+	}
+	obj.SetResourceVersion(current.GetResourceVersion())
+	return c.Update(ctx, obj)
+}
 
 var _ = Describe("Tenant admission policy reconciler", func() {
 	var (
@@ -53,7 +72,8 @@ var _ = Describe("Tenant admission policy reconciler", func() {
 		tenantBC.Labels = map[string]string{"noobaa-operator": testNS}
 		defaultSC := storageClass("openshift-storage.noobaa.io", testProvisioner, map[string]string{"bucketclass": "noobaa-default-bucket-class"})
 		kube = fake.NewClientBuilder().WithScheme(scheme.Scheme).
-			WithObjects(nb, &defaultBC, &nsBC, &tenantBC, &defaultSC).Build()
+			WithObjects(nb, &defaultBC, &nsBC, &tenantBC, &defaultSC).
+			WithInterceptorFuncs(interceptor.Funcs{Patch: emulateServerSideApply}).Build()
 	})
 
 	It("creates the allow-list, the policies and the bindings", func() {

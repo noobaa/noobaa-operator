@@ -33,7 +33,6 @@ func Add(mgr manager.Manager) error {
 					mgr.GetAPIReader(),
 				).Reconcile(ctx)
 			}),
-		SkipNameValidation: &[]bool{true}[0],
 	})
 	if err != nil {
 		return err

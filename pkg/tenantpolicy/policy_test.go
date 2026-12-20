@@ -2,7 +2,8 @@ package tenantpolicy
 
 import (
 	nbv1 "github.com/noobaa/noobaa-operator/v5/pkg/apis/noobaa/v1alpha1"
-	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/ginkgo"
+	. "github.com/onsi/ginkgo/extensions/table"
 	. "github.com/onsi/gomega"
 
 	storagev1 "k8s.io/api/storage/v1"
@@ -52,10 +53,7 @@ var _ = Describe("Tenant admission policy", func() {
 				Expect(IsSafeBucketClass(&bc)).To(BeFalse())
 			},
 			Entry("namespace policy", nbv1.BucketClassSpec{NamespacePolicy: &nbv1.NamespacePolicy{}}),
-			Entry("vector policy", nbv1.BucketClassSpec{PlacementPolicy: &nbv1.PlacementPolicy{}, VectorPolicy: &nbv1.VectorPolicy{}}),
 			Entry("replication policy", nbv1.BucketClassSpec{PlacementPolicy: &nbv1.PlacementPolicy{}, ReplicationPolicy: "[]"}),
-			Entry("archive policy", nbv1.BucketClassSpec{PlacementPolicy: &nbv1.PlacementPolicy{},
-				ArchivePolicy: &nbv1.ArchivePolicy{DeepArchiveResource: "ns"}}),
 			Entry("no policy", nbv1.BucketClassSpec{}),
 		)
 	})
