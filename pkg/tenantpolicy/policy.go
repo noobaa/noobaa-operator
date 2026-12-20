@@ -47,14 +47,12 @@ type Inputs struct {
 }
 
 // IsSafeBucketClass returns true for placement-only BucketClasses. Those create a new bucket on
-// the system's own storage, like the default BucketClass. Namespace, vector and archive policies
+// the system's own storage, like the default BucketClass. Namespace policies
 // expose existing data in a NamespaceStore and a replication policy writes to another bucket.
 func IsSafeBucketClass(bc *nbv1.BucketClass) bool {
 	spec := &bc.Spec
 	return spec.PlacementPolicy != nil &&
 		spec.NamespacePolicy == nil &&
-		spec.VectorPolicy == nil &&
-		(spec.ArchivePolicy == nil || spec.ArchivePolicy.DeepArchiveResource == "") &&
 		spec.ReplicationPolicy == ""
 }
 
