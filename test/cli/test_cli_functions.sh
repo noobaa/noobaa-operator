@@ -1504,6 +1504,11 @@ function dump_multinamespace_obc_diagnostics {
     echo_time "NooBaa phase: $(kubectl -n ${NAMESPACE} get noobaa noobaa -o jsonpath='{.status.phase}' 2>/dev/null)"
 }
 
+# tenant_admission_policy_installed succeeds if the operator deployed the CVE-2026-133354 admission policies.
+function tenant_admission_policy_installed {
+    kubectl get validatingadmissionpolicy -l noobaa.io/tenant-admission-policy=true -o name 2>/dev/null | grep -q .
+}
+
 # test_multinamespace_bucketclass verifies BucketClass/OBC across system and non-system namespaces.
 function test_multinamespace_bucketclass {
 
@@ -1656,8 +1661,13 @@ EOF
     }
 
     test_multinamespace_bucketclass_system_namespace
-    test_multinamespace_bucketclass_non_system_namespace_correct_operator
-    test_multinamespace_bucketclass_non_system_namespace_incorrect_operator
+    # The CVE-2026-133354 admission policy denies BucketClasses outside the NooBaa namespace
+    if tenant_admission_policy_installed; then
+        echo_time "⚠️  [${FUNCNAME[0]}]: tenant admission policy is installed - skipping non-system namespace bucketclass tests"
+    else
+        test_multinamespace_bucketclass_non_system_namespace_correct_operator
+        test_multinamespace_bucketclass_non_system_namespace_incorrect_operator
+    fi
 
     echo_time "✅  [${FUNCNAME[0]}]: Noobaa multinamespace bucketclass test passed"
 }
