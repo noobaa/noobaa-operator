@@ -78,15 +78,31 @@ rules:
       - get
       - update
       - list
+  # Restricted to the policies owned by the operator (see pkg/tenantpolicy).
+  # They are written with server-side apply, which is a patch request.
   - apiGroups:
       - admissionregistration.k8s.io
     resources:
       - validatingadmissionpolicies
-      - validatingadmissionpolicybindings
+    resourceNames:
+      - mcg-restrict-bucketclasses
+      - mcg-restrict-objectbucketclaims
     verbs:
       - get
       - create
-      - update
+      - patch
+      - delete
+  - apiGroups:
+      - admissionregistration.k8s.io
+    resources:
+      - validatingadmissionpolicybindings
+    resourceNames:
+      - mcg-restrict-bucketclasses-binding
+      - mcg-restrict-objectbucketclaims-binding
+    verbs:
+      - get
+      - create
+      - patch
       - delete
   - apiGroups:
       - security.openshift.io
