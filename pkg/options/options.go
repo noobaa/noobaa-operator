@@ -190,7 +190,7 @@ var PrometheusNamespace = ""
 var AWSSTSARN = ""
 
 // CnpgVersion is the version of cloudnative-pg operator to use
-var CnpgVersion = "1.29.1"
+var CnpgVersion = "1.31.0"
 
 // CnpgImage is the container image url of cloudnative-pg operator
 var CnpgImage = "quay.io/rhceph-dev/odf4-odf-cloudnative-pg-rhel9-operator:v4.22"
