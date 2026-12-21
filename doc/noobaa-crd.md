@@ -143,6 +143,11 @@ Management
       - https://1.1.1.1:6443
   ```
 
+# Annotations
+
+Some optional or advanced behaviors are enabled by annotations on the NooBaa CR rather than by spec fields.
+See [Annotations](annotations.md) for the full list.
+
 # Custom Images
 
 The NooBaa spec below shows how to override the noobaa-core image used for the system deployment. Another way to change the default image is to set the env `NOOBAA_CORE_IMAGE` on the operator pod (on its deployment) which makes the operator assume a different default core image even when the NooBaa spec is not specifying it. In any case when using custom images, you will have to make sure the operator and core images are compatible with eachother.
