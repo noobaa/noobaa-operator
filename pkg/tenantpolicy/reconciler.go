@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os"
 	"reflect"
 	"sync"
 	"time"
@@ -30,9 +29,6 @@ import (
 )
 
 const (
-	// DisableEnv removes the policies when set to "true" on the operator deployment
-	DisableEnv = "NOOBAA_DISABLE_TENANT_ADMISSION_POLICY"
-
 	// ResyncPeriod is how often the policies are recomputed without events
 	ResyncPeriod = 5 * time.Minute
 
@@ -103,7 +99,7 @@ func NewReconciler(
 	}
 }
 
-// Reconcile installs, updates or removes the policies
+// Reconcile installs or updates the policies, and removes them when the NooBaa system is deleted
 func (r *Reconciler) Reconcile(ctx context.Context) (reconcile.Result, error) {
 	nb := &nbv1.NooBaa{}
 	err := r.APIReader.Get(ctx, r.Request.NamespacedName, nb)
@@ -115,10 +111,6 @@ func (r *Reconciler) Reconcile(ctx context.Context) (reconcile.Result, error) {
 	}
 	if nb.DeletionTimestamp != nil {
 		return reconcile.Result{}, r.removePolicies(ctx)
-	}
-
-	if nb.Annotations[nbv1.DisableTenantAdmissionPolicy] == "true" || os.Getenv(DisableEnv) == "true" {
-		return reconcile.Result{RequeueAfter: ResyncPeriod}, r.removePolicies(ctx)
 	}
 
 	supported, err := r.VAPSupported()

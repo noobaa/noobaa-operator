@@ -125,21 +125,31 @@ var _ = Describe("Tenant admission policy reconciler", func() {
 		Expect(allowlist.Data).To(Equal(map[string]string{"bucketclass.ns-bc": "tenant-b"}))
 	})
 
-	It("removes only managed objects when disabled by annotation", func() {
+	It("cannot be disabled with an annotation", func() {
+		Expect(kube.Get(ctx, client.ObjectKeyFromObject(nb), nb)).To(Succeed())
+		nb.Annotations = map[string]string{"noobaa.io/disable_tenant_admission_policy": "true"}
+		Expect(kube.Update(ctx, nb)).To(Succeed())
+
+		_, err := newReconciler(true).Reconcile(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		for _, name := range policyNames {
+			_, err := getVAP(name)
+			Expect(err).NotTo(HaveOccurred())
+			binding := &admissionv1.ValidatingAdmissionPolicyBinding{}
+			Expect(kube.Get(ctx, client.ObjectKey{Name: name + "-binding"}, binding)).To(Succeed())
+		}
+	})
+
+	It("removes only managed objects when the NooBaa CR is gone", func() {
 		_, err := newReconciler(true).Reconcile(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		unmanaged := &admissionv1.ValidatingAdmissionPolicyBinding{ObjectMeta: metav1.ObjectMeta{Name: "other-binding"}}
 		Expect(kube.Create(ctx, unmanaged)).To(Succeed())
-
-		Expect(kube.Get(ctx, client.ObjectKeyFromObject(nb), nb)).To(Succeed())
-		nb.Annotations = map[string]string{nbv1.DisableTenantAdmissionPolicy: "true"}
-		Expect(kube.Update(ctx, nb)).To(Succeed())
+		Expect(kube.Delete(ctx, nb)).To(Succeed())
 
 		_, err = newReconciler(true).Reconcile(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		for _, name := range policyNames {
-			_, err := getVAP(name)
-			Expect(errors.IsNotFound(err)).To(BeTrue())
 			binding := &admissionv1.ValidatingAdmissionPolicyBinding{}
 			Expect(errors.IsNotFound(kube.Get(ctx, client.ObjectKey{Name: name + "-binding"}, binding))).To(BeTrue())
 		}
