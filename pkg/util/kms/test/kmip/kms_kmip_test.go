@@ -8,6 +8,7 @@ import (
 	"github.com/noobaa/noobaa-operator/v5/pkg/system"
 	"github.com/noobaa/noobaa-operator/v5/pkg/util"
 	"github.com/noobaa/noobaa-operator/v5/pkg/util/kms"
+	kmstest "github.com/noobaa/noobaa-operator/v5/pkg/util/kms/test/testutil"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
@@ -19,6 +20,8 @@ func getMiniNooBaa() *nbv1.NooBaa {
 	options.MiniEnv = true
 	options.Namespace = corev1.NamespaceDefault
 	nb := system.LoadSystemDefaults()
+	nb.Spec.DBSpec = &nbv1.NooBaaDBSpec{}
+	kmstest.UseReadWriteOnce(nb)
 	return nb
 }
 
@@ -91,7 +94,7 @@ var _ = Describe("KMS - KMIP", func() {
 			Expect(util.NooBaaCondStatus(noobaa, nbv1.ConditionKMSSync)).To(BeTrue())
 		})
 		Specify("Delete NooBaa", func() {
-			Expect(util.KubeDelete(noobaa)).To(BeTrue())
+			Expect(kmstest.DeleteNooBaa(noobaa)).To(Succeed())
 		})
 		Specify("Verify external secrets deletion", func() {
 			verifyExternalSecretDeleted(noobaa)
@@ -105,7 +108,7 @@ var _ = Describe("KMS - KMIP", func() {
 			noobaa.Spec.Security.KeyManagementService.TokenSecretName = "invalid"
 			Expect(util.KubeCreateFailExisting(noobaa)).To(BeTrue())
 			Expect(util.NooBaaCondStatus(noobaa, nbv1.ConditionKMSInvalid)).To(BeTrue())
-			Expect(util.KubeDelete(noobaa)).To(BeTrue())
+			Expect(kmstest.DeleteNooBaa(noobaa)).To(Succeed())
 		})
 		Specify("Missing KMIP endpoint", func() {
 			noobaa := getMiniNooBaa()
@@ -113,7 +116,7 @@ var _ = Describe("KMS - KMIP", func() {
 			delete(noobaa.Spec.Security.KeyManagementService.ConnectionDetails, kms.KMIPEndpoint)
 			Expect(util.KubeCreateFailExisting(noobaa)).To(BeTrue())
 			Expect(util.NooBaaCondStatus(noobaa, nbv1.ConditionKMSInvalid)).To(BeTrue())
-			Expect(util.KubeDelete(noobaa)).To(BeTrue())
+			Expect(kmstest.DeleteNooBaa(noobaa)).To(Succeed())
 		})
 	})
 
@@ -148,7 +151,7 @@ var _ = Describe("KMS - KMIP", func() {
 			Expect(util.NooBaaCondStatus(noobaa, nbv1.ConditionKMSKeyRotate)).To(BeTrue())
 		})
 		Specify("Delete NooBaa", func() {
-			Expect(util.KubeDelete(noobaa)).To(BeTrue())
+			Expect(kmstest.DeleteNooBaa(noobaa)).To(Succeed())
 		})
 	})
 })
