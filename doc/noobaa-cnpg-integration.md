@@ -57,24 +57,28 @@ Available commands:
 - `yaml` - Show bundled CloudNative-PG YAML manifests
 - `status` - Check CloudNative-PG operator deployment status
 
-The CLI automatically installs CloudNative-PG when creating a new NooBaa system unless the `--use-standalone-db` flag is specified. When installing via OLM, the CloudNative-PG operator deployment and resources are included in the ClusterServiceVersion (CSV).
+The CLI installs CloudNative-PG and sets `spec.dbSpec` when creating a new system with a managed database. External PostgreSQL is also supported through `spec.externalPgSecret`. When configured, NooBaa uses that external database instead of creating a managed CNPG cluster. Starting with NooBaa operator version 6.1, standalone PostgreSQL StatefulSet deployments are no longer supported. When installing via OLM, the CloudNative-PG operator deployment and resources are included in the ClusterServiceVersion (CSV).
 
 ### Operator Reconciliation Loop
 
 The NooBaa operator integrates CloudNative-PG reconciliation into its main reconciliation phases:
 
 #### Phase 2: Creating
-During the "Creating" phase, the operator:
+In version 6.1 and later, during the "Creating" phase, the operator:
 1. **Creates ImageCatalog**: Maps PostgreSQL major versions to container images
 2. **Creates Cluster**: Establishes the PostgreSQL cluster with appropriate configuration
-3. **Handles Database Import**: For upgrades, imports data from existing standalone databases
+3. **Handles Snapshot Recovery**: Restores a CNPG cluster from a configured volume snapshot when the Cluster resource is absent
+
+Before version 6.1, CNPG reconciliation also handled importing data from an existing standalone PostgreSQL StatefulSet. This import flow was removed in version 6.1; snapshot recovery is a separate operation.
 
 #### Database Reconciliation Logic
-The operator handles three main scenarios:
+In version 6.1 and later, CNPG reconciliation handles three main scenarios:
 
 1. **Fresh Install**: Creates a new empty CNPG cluster
-2. **Upgrade from Standalone DB**: Imports data from existing StatefulSet-based PostgreSQL
-3. **Existing CNPG Cluster**: Updates configuration and manages cluster lifecycle
+2. **Existing CNPG Cluster**: Updates configuration and manages cluster lifecycle
+3. **Snapshot Recovery**: Recreates a missing CNPG cluster using `spec.dbSpec.dbRecovery`
+
+> **Before version 6.1:** An additional scenario was **Upgrade from Standalone DB**: Imports data from existing StatefulSet-based PostgreSQL. This import flow is no longer supported starting with version 6.1.
 
 ### OLM and CSV Generation
 
@@ -122,14 +126,14 @@ Database reconciliation logic handling:
 
 - **Cluster Reconciliation**: Main reconciliation function for CNPG clusters
 - **Image Catalog Management**: Handles PostgreSQL version and image mapping
-- **Import Logic**: Manages data import from standalone databases
+- **Recovery Logic**: Configures recovery from CNPG volume snapshots
 - **Status Updates**: Tracks cluster readiness and status
 
 Key functions:
 - `ReconcileCNPGCluster()`: Main reconciliation entry point
 - `reconcileCNPGImageCatalog()`: Manages PostgreSQL image versions
 - `reconcileDBCluster()`: Handles cluster creation and updates
-- `reconcileClusterCreateOrImport()`: Manages database import process
+- `reconcileClusterRecovery()`: Configures database recovery from a volume snapshot
 
 #### `pkg/apis/noobaa/v1alpha1/noobaa_types.go`
 API definitions for database configuration:
@@ -137,8 +141,23 @@ API definitions for database configuration:
 - **NooBaaDBSpec**: Database specification in NooBaa CR
 - **NooBaaDBStatus**: Database status reporting
 
-Key fields:
-- `DBSpec`: Optional database specification for managed PostgreSQL
+Database selection fields:
+- `DBSpec`: Managed PostgreSQL configuration under `spec.dbSpec`; required when not using external PostgreSQL
+- `ExternalPgSecret`: External PostgreSQL connection secret under `spec.externalPgSecret`
+
+Configure the managed database through `spec.dbSpec`. Starting with version 6.1, the reconciler no longer uses these standalone DB fields directly under `spec`:
+
+- `dbImage`
+- `dbConf`
+- `dbType`
+- `dbResources`
+- `dbVolumeResources`
+- `dbStorageClass`
+
+Admission requires new main-cluster systems to specify `spec.dbSpec` or `spec.externalPgSecret`.
+
+When creating a new system, the CLI maps the image, resource, volume-size, and storage-class options into `spec.dbSpec`. When writing or editing a NooBaa CR directly, configure these settings under `spec.dbSpec`.
+
 - `DBImage`: PostgreSQL container image override
 - `PostgresMajorVersion`: PostgreSQL major version specification
 - `Instances`: Number of database instances
@@ -184,6 +203,8 @@ overrideParameters := map[string]string{
 
 ### Import Process
 
+> **Version note:** The import process below applies to operator versions before 6.1 that support CNPG migration. Starting with version 6.1, standalone PostgreSQL deployment and import are no longer supported. Complete migration using a version that supports it before upgrading to 6.1 or later.
+
 For upgrades from standalone PostgreSQL deployments:
 
 1. **Pod Shutdown**: Stops NooBaa core and endpoint pods
@@ -193,12 +214,16 @@ For upgrades from standalone PostgreSQL deployments:
 5. **Data Migration**: Uses CNPG's microservice import type
 6. **Cleanup**: Scales down old StatefulSet to 0 replicas
 
+### Snapshot Recovery
+
+Set `spec.dbSpec.dbRecovery` and explicitly delete the CNPG Cluster resource to initiate recovery from a volume snapshot. See [NooBaa DB Backup and Recovery](noobaa-db-backup.md) for configuration and recovery instructions.
+
 ### Monitoring and Status
 
 #### Status Tracking
 The operator tracks database status through `NooBaaDBStatus`:
 
-- `DBClusterStatus`: Current cluster state (None, Creating, Importing, Ready, Updating, Failed)
+- `DBClusterStatus`: Current cluster state (None, Creating, Recovering, Ready, Updating, Failed); Importing is retained for compatibility with older versions
 - `DBCurrentImage`: Current PostgreSQL image
 - `CurrentPgMajorVersion`: PostgreSQL major version
 - `ActualVolumeSize`: Actual volume size
@@ -257,10 +282,11 @@ Note: If `whenDeleted` is set to `Delete`, Kubernetes also deletes the associate
 ### Troubleshooting
 
 #### Common Issues
-1. **Import Failures**: Check volume space and permissions
+1. **Import Failures** (before version 6.1): Check volume space and permissions
 2. **Cluster Not Ready**: Verify CNPG operator deployment
 3. **Resource Constraints**: Ensure adequate CPU/memory allocation
 4. **Storage Issues**: Verify storage class and volume provisioning
+5. **Recovery Failures**: Check the configured volume snapshot and storage provisioning
 
 #### Debugging Commands
 ```bash
