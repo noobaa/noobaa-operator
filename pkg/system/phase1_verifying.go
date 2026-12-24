@@ -132,6 +132,10 @@ func (r *Reconciler) CheckSystemCR() error {
 			fmt.Sprintf("Invalid system name %q expected %q", r.NooBaa.Name, options.SystemName))
 	}
 
+	if err := util.ValidateNoobaaDBConfiguration(*r.NooBaa); err != nil {
+		return util.NewPersistentError("InvalidDBConfiguration", err.Error())
+	}
+
 	specImage := options.ContainerImage
 	if os.Getenv("NOOBAA_CORE_IMAGE") != "" {
 		specImage = os.Getenv("NOOBAA_CORE_IMAGE")

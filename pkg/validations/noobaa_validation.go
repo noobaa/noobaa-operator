@@ -23,6 +23,15 @@ func ValidateNoobaaDeletion(nb nbv1.NooBaa) error {
 // PriorityClass existence is checked only when spec changes, so finalizer removal
 // is not rejected after a referenced PriorityClass has been deleted.
 func ValidateNoobaaUpdate(nb, oldNb nbv1.NooBaa) error {
+	// Validate database changes while allowing unrelated updates to legacy CRs,
+	// including the cleanup-policy and finalizer updates needed for deletion.
+	if !equality.Semantic.DeepEqual(nb.Spec.DBSpec, oldNb.Spec.DBSpec) ||
+		!equality.Semantic.DeepEqual(nb.Spec.ExternalPgSecret, oldNb.Spec.ExternalPgSecret) ||
+		!equality.Semantic.DeepEqual(nb.Spec.JoinSecret, oldNb.Spec.JoinSecret) {
+		if err := util.ValidateNoobaaDBConfiguration(nb); err != nil {
+			return err
+		}
+	}
 	if err := validateNoobaaAutoscalerConfig(nb); err != nil {
 		return err
 	}
@@ -39,6 +48,9 @@ func ValidateNoobaaUpdate(nb, oldNb nbv1.NooBaa) error {
 
 // ValidateNoobaaCreation validates that the created Noobaa CR is valid
 func ValidateNoobaaCreation(nb nbv1.NooBaa) error {
+	if err := util.ValidateNoobaaDBConfiguration(nb); err != nil {
+		return err
+	}
 	if err := validateNoobaaAutoscalerConfig(nb); err != nil {
 		return err
 	}

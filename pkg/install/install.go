@@ -31,7 +31,6 @@ Use --disable-core-ha to install with a single core pod.`,
 		Args: cobra.NoArgs,
 	}
 	cmd.Flags().Bool("use-obc-cleanup-policy", false, "Create NooBaa system with obc cleanup policy")
-	cmd.Flags().Bool("use-standalone-db", false, "Create NooBaa system with standalone DB (Legacy)")
 	cmd.Flags().Bool("no-wait", false, "Don't wait for the system to be ready. Exit after applying the changes")
 	cmd.Flags().Bool("disable-core-ha", false, "Disable noobaa-core HA (single core pod). Default is HA enabled (2 pods with lease leader election)")
 	cmd.AddCommand(
@@ -117,20 +116,13 @@ func RunInstall(cmd *cobra.Command, args []string) {
 	operator.RunInstall(cmd, args)
 	log.Printf("")
 
-	// Check if CNPG installation is requested
-	useStandaloneDB, _ := cmd.Flags().GetBool("use-standalone-db")
-	useCNPG := !useStandaloneDB
-	if useCNPG {
-		log.Printf("CloudNativePG Operator Install:")
-		cnpg.RunInstall(cmd, args)
-		log.Printf("")
-	}
+	log.Printf("CloudNativePG Operator Install:")
+	cnpg.RunInstall(cmd, args)
+	log.Printf("")
 
 	// wait for the operators to be ready before creating the system
 	util.WaitForOperatorDeploymentReady(options.Namespace, "noobaa-operator")
-	if useCNPG {
-		util.WaitForOperatorDeploymentReady(options.Namespace, cnpg.CnpgDeploymentName)
-	}
+	util.WaitForOperatorDeploymentReady(options.Namespace, cnpg.CnpgDeploymentName)
 
 	log.Printf("System Create:")
 	system.RunCreate(cmd, args)
