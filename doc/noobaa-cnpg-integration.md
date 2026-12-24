@@ -142,8 +142,10 @@ API definitions for database configuration:
 - **NooBaaDBStatus**: Database status reporting
 
 Database selection fields:
-- `DBSpec`: Managed PostgreSQL configuration under `spec.dbSpec`; required when not using external PostgreSQL
+- `DBSpec`: Managed PostgreSQL configuration under `spec.dbSpec`; required for main-cluster systems when not using external PostgreSQL
 - `ExternalPgSecret`: External PostgreSQL connection secret under `spec.externalPgSecret`
+
+Joining clusters configured with `spec.joinSecret` require neither `spec.dbSpec` nor `spec.externalPgSecret`.
 
 Configure the managed database through `spec.dbSpec`. Starting with version 6.1, the reconciler no longer uses these standalone DB fields directly under `spec`:
 
