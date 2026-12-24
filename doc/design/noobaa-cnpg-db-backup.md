@@ -1,5 +1,7 @@
 # NooBaa CloudNative-PG Database Backup Design
 
+> **Version note:** This document preserves the original design and code examples. Starting with NooBaa operator 6.1, standalone PostgreSQL deployment and import are no longer supported. `reconcileClusterCreateOrImport` was removed; cluster creation and snapshot recovery are handled by `reconcileDBCluster` and `reconcileClusterRecovery`. See [NooBaa CloudNative-PG Integration](../noobaa-cnpg-integration.md) for the current behavior.
+
 [NooBaa Operator](../README.md) / [Design](../design/) /
 
 ## Overview

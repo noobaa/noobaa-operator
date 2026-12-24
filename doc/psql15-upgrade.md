@@ -1,6 +1,8 @@
 [NooBaa Operator](../README.md) /
 # Postgresql 15 automatic upgrade
 
+> **Version note:** Starting with NooBaa operator 6.1, standalone PostgreSQL StatefulSet deployments and their automatic upgrade flow described below are no longer supported. This guide applies to versions before 6.1. See [NooBaa CloudNative-PG Integration](noobaa-cnpg-integration.md) for the current database behavior.
+
 As part of ODF ver. 15, NooBaa operator will run an automatic upgrade in order to update the DB data to work with this new version.
 
 ## The auto-upgrade state machine

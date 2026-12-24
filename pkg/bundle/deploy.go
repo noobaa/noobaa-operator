@@ -4532,36 +4532,6 @@ metadata:
 data: {}
 `
 
-const Sha256_deploy_internal_configmap_postgres_db_yaml = "afe8a865abf2b033229df9dcea392abc1cb27df965d5ff0181f6d931504dce4e"
-
-const File_deploy_internal_configmap_postgres_db_yaml = `apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: noobaa-postgres-config
-  labels:
-    app: noobaa
-data:
-  noobaa-postgres.conf: |
-    # disable huge_pages trial
-    # see https://bugzilla.redhat.com/show_bug.cgi?id=1946792
-    huge_pages = off
-
-    # postgres tuning
-    max_connections = 600
-    shared_buffers = 1GB
-    effective_cache_size = 3GB
-    maintenance_work_mem = 256MB
-    checkpoint_completion_target = 0.9
-    wal_buffers = 16MB
-    default_statistics_target = 100
-    random_page_cost = 1.1
-    effective_io_concurrency = 300
-    work_mem = 1747kB
-    min_wal_size = 2GB
-    max_wal_size = 8GB
-    shared_preload_libraries = 'pg_stat_statements'
-`
-
 const Sha256_deploy_internal_configmap_tenant_allowlist_yaml = "2ea6471bc535dd14f869c8c61c47a6eedb19a10c75575e701bd227d897e94471"
 
 const File_deploy_internal_configmap_tenant_allowlist_yaml = `apiVersion: v1
@@ -6544,7 +6514,7 @@ spec:
                   resource: limits.memory
 `
 
-const Sha256_deploy_internal_statefulset_core_yaml = "5247ac2e0cf4fcb164cfd60f523b06b436d67622837b1b2cc9c6b723be6eabbd"
+const Sha256_deploy_internal_statefulset_core_yaml = "3f1cc537a8b3ad317cf8d9076e2d2e2a8cbbad4ac2fb77baa7f4cf1c2926cfcc"
 
 const File_deploy_internal_statefulset_core_yaml = `apiVersion: apps/v1
 kind: StatefulSet
@@ -6743,7 +6713,6 @@ spec:
             - name: NOOBAA_CORE_LEASE_NAME
               value: ""
             - name: POSTGRES_HOST
-              value: "noobaa-db-pg-0.noobaa-db-pg"
             - name: POSTGRES_HOST_RO
             - name: POSTGRES_PORT
             - name: POSTGRES_DBNAME
@@ -6801,91 +6770,6 @@ spec:
           securityContext:
             runAsNonRoot: true
             allowPrivilegeEscalation: false
-`
-
-const Sha256_deploy_internal_statefulset_postgres_db_yaml = "53b628aaceffc1952efed5ed1131f16461fde6eb78c1a5f0f281f3efc30c30b4"
-
-const File_deploy_internal_statefulset_postgres_db_yaml = `apiVersion: apps/v1
-kind: StatefulSet
-metadata:
-  name: noobaa-db-pg
-  labels:
-    app: noobaa
-spec:
-  replicas: 1
-  selector:
-    matchLabels:
-      noobaa-db: noobaa
-  serviceName: noobaa-db-pg
-  updateStrategy:
-    type: RollingUpdate
-  template:
-    metadata:
-      labels:
-        app: noobaa
-        noobaa-db: postgres
-    spec:
-      serviceAccountName: noobaa-db
-      containers:
-        #--------------------#
-        # Postgres CONTAINER #
-        #--------------------#
-        - name: db
-          image: NOOBAA_DB_IMAGE
-          terminationMessagePolicy: FallbackToLogsOnError
-          env:
-            - name: POSTGRESQL_DATABASE
-              value: nbcore
-            - name: LC_COLLATE
-              value: C
-            - name: POSTGRESQL_USER
-              valueFrom:
-                secretKeyRef:
-                  key: user
-                  name: noobaa-db
-            - name: POSTGRESQL_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  key: password
-                  name: noobaa-db
-          imagePullPolicy: "IfNotPresent"
-          securityContext:
-            allowPrivilegeEscalation: false
-            runAsNonRoot: true
-          ports:
-            - containerPort: 5432
-          resources:
-            requests:
-              cpu: "500m"
-              memory: "4Gi"
-            limits:
-              cpu: "500m"
-              memory: "4Gi"
-          volumeMounts:
-            - name: db
-              mountPath: /var/lib/pgsql
-            - name: noobaa-postgres-config-volume
-              mountPath: /opt/app-root/src/postgresql-cfg
-      volumes:
-        - name: noobaa-postgres-config-volume
-          configMap:
-            name: noobaa-postgres-config
-      securityContext:
-        runAsUser: 10001
-        runAsGroup: 0
-        fsGroup: 0
-        fsGroupChangePolicy: "OnRootMismatch"
-  volumeClaimTemplates:
-    - metadata:
-        name: db
-        labels:
-          app: noobaa
-      spec:
-        accessModes:
-          - ReadWriteOncePod
-        resources:
-          requests:
-            storage: 50Gi
 `
 
 const Sha256_deploy_internal_text_system_status_readme_progress_tmpl = "d26aa1028e4a235018cc46e00392d3209d3e09e8320f3692be6346a9cfdf289a"
@@ -8136,7 +8020,7 @@ spec:
         #     name: socket
 `
 
-const Sha256_deploy_role_yaml = "86d421f39b3b9b73ae278bb35d4d47c22bccce62112c9fc46f7362575e0d06b1"
+const Sha256_deploy_role_yaml = "3b0cd774468e5c692684f9a8b473e5e2af3c42b1bd7db3d19f187433d6edad6e"
 
 const File_deploy_role_yaml = `apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -8170,14 +8054,6 @@ rules:
   - create
   - patch
   - update
-- apiGroups:
-  - ""
-  resources:
-  - pods/exec
-  verbs:
-  - create
-  resourceNames:
-  - noobaa-db-pg-0
 - apiGroups:
   - apps
   resources:
@@ -8481,21 +8357,6 @@ subjects:
   name: noobaa-core
 `
 
-const Sha256_deploy_role_binding_db_yaml = "3a4872fcde50e692ae52bbd208a8e1d115c574431c25a9644a7c820ae13c7748"
-
-const File_deploy_role_binding_db_yaml = `apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: noobaa-db
-subjects:
-  - kind: ServiceAccount
-    name: noobaa-db
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: noobaa-db
-`
-
 const Sha256_deploy_role_binding_endpoint_yaml = "ab85a33434b0a5fb685fb4983a9d97313e277a5ec8a2142e49c276d51b8ba0e9"
 
 const File_deploy_role_binding_endpoint_yaml = `apiVersion: rbac.authorization.k8s.io/v1
@@ -8613,23 +8474,6 @@ rules:
   - get
   - create
   - update
-`
-
-const Sha256_deploy_role_db_yaml = "bc7eeca1125dfcdb491ab8eb69e3dcbce9f004a467b88489f85678b3c6872cce"
-
-const File_deploy_role_db_yaml = `apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: noobaa-db
-rules:
-  - apiGroups:
-      - security.openshift.io
-    resourceNames:
-      - noobaa-db
-    resources:
-      - securitycontextconstraints
-    verbs:
-      - use
 `
 
 const Sha256_deploy_role_endpoint_yaml = "27ace6cdcae4d87add5ae79265c4eee9d247e5910fc8a74368139d31add6dac2"
@@ -8839,32 +8683,6 @@ supplementalGroups:
   type: RunAsAny
 `
 
-const Sha256_deploy_scc_db_yaml = "cea49b11eead99f2704b3f36349473fe2961be6312dbcf5ea56a13ebe3075ee2"
-
-const File_deploy_scc_db_yaml = `apiVersion: security.openshift.io/v1
-kind: SecurityContextConstraints
-metadata:
-  name: noobaa-db
-allowPrivilegeEscalation: false
-allowHostDirVolumePlugin: false
-allowHostIPC: false
-allowHostNetwork: false
-allowHostPID: false
-allowHostPorts: false
-allowPrivilegedContainer: false
-readOnlyRootFilesystem: false
-requiredDropCapabilities:
-  - ALL
-fsGroup:
-  type: RunAsAny
-runAsUser:
-  type: RunAsAny
-seLinuxContext:
-  type: MustRunAs
-supplementalGroups:
-  type: RunAsAny
-`
-
 const Sha256_deploy_scc_endpoint_yaml = "b540b01b4e31dde0c5ff93c116f7873350a186c8985a35e21388091b63b221c7"
 
 const File_deploy_scc_endpoint_yaml = `apiVersion: security.openshift.io/v1
@@ -8929,14 +8747,6 @@ kind: ServiceAccount
 metadata:
   name: noobaa-core
 
-`
-
-const Sha256_deploy_service_account_db_yaml = "fcbccd7518ee5a426b071a3acc85d22142e27c5628b61ce4292cc393d2ecac31"
-
-const File_deploy_service_account_db_yaml = `apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: noobaa-db
 `
 
 const Sha256_deploy_service_account_endpoint_yaml = "c2331e027114658e48a2bd1139b00cce06dfd834aa682eae923de54874a6baed"
