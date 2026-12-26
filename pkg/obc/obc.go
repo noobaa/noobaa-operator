@@ -286,6 +286,15 @@ func RunCreate(cmd *cobra.Command, args []string) {
 		log.Fatalf(`❌ Could not create OBC %q in namespace %q validation failed %q`, obc.Name, obc.Namespace, err)
 	}
 
+	// Catch quota errors that only surface at provisioning time (e.g. strict quota with zero limits)
+	bcSpec := &nbv1.BucketClassSpec{}
+	if bucketClass != nil {
+		bcSpec = &bucketClass.Spec
+	}
+	if _, err = GetQuotaConfig(obc.Name, bcSpec, obc.Spec.AdditionalConfig, log); err != nil {
+		log.Fatalf(`❌ Could not create OBC %q in namespace %q invalid quota config: %v`, obc.Name, obc.Namespace, err)
+	}
+
 	if !util.KubeCreateFailExisting(obc) {
 		log.Fatalf(`❌ Could not create OBC %q in namespace %q (conflict)`, obc.Name, obc.Namespace)
 	}
