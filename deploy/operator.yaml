@@ -100,6 +100,8 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
+            - name: ENABLE_BG_EXECUTORS
+              value: "true"
         # SHOULD BE RETURNED ONCE COSI IS BACK
         # - name: objectstorage-provisioner-sidecar
         #   image: COSI_SIDECAR_IMAGE
