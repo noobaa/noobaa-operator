@@ -196,8 +196,8 @@ Operator docs mostly focus on Kubernetes custom resources that NooBaa provides -
 Core docs focus on NooBaa APIs, advanced features, configuration instructions and design.
 A few important docs can be found below:
 - [NooBaa](doc/about-noobaa.md) - Basic terminology and links to videos
-- [S3 API Compatibility](https://github.com/noobaa/noobaa-core/blob/master/s3-compatibility.md) - Overview of S3 API compatibility in NooBaa
-- [AWS API Compatibility](https://github.com/noobaa/noobaa-core/blob/master/docs/AWS_API_Compatibility.md) - Overview of AWS API calls support in NooBaa
+- [S3 API Compatibility](https://github.com/noobaa/noobaa-core/blob/master/docs/s3-compatibility.md) - Overview of S3 API compatibility in NooBaa
+- [AWS API Compatibility](https://github.com/noobaa/noobaa-core/blob/master/docs/design/AWS_API_Compatibility.md) - Overview of AWS API calls support in NooBaa
 - Custom Resource Definitions ([CRDs](https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/#adding-custom-resources)):
 A custom resource is an extension of the Kubernetes API that is not necessarily available in a default Kubernetes installation. CRDs allow users to create new types of resources without adding another API server
 Once a custom resource is installed, users can create, update and access its objects using [`kubectl`](https://kubernetes.io/docs/reference/kubectl/), just as they do for built-in resources
