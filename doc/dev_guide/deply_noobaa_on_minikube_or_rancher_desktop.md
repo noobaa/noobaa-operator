@@ -132,6 +132,7 @@ In case you chose to use remote images (images that were pushed), for example us
 nb install --dev --noobaa-image='quay.io/<your-user>/noobaa-core:<tag-name>' --operator-image='quay.io/<your-user>/noobaa-operator:<tag-name>' -n noobaa
 ```
 
+The CLI installs CloudNative-PG (CNPG) and creates a managed PostgreSQL cluster for NooBaa.
 The installation should take 5-10 minutes.
 Once noobaa is installed please notice that the phase is Ready, you will see it in the CLI logs:
 
@@ -148,17 +149,6 @@ noobaa-db-pg-cluster-2                             1/1     Running   0          
 noobaa-core-0                                      2/2     Running   0               2m43s
 noobaa-endpoint-577466dd97-6r9sd                   1/1     Running   0               95s
 noobaa-default-backing-store-noobaa-pod-6a58d8de   1/1     Running   0               73s
-```
-
-* Note if you would run the install with the flag `--use-standalone-db` then you can see something similar to this when getting the pods (single db pod instead of 3):
-```bash
-> kubectl get pods
-NAME                                               READY   STATUS    RESTARTS   AGE
-noobaa-core-0                                      1/1     Running   0          51m
-noobaa-db-pg-0                                     1/1     Running   0          51m
-noobaa-default-backing-store-noobaa-pod-a586c55b   1/1     Running   0          47m
-noobaa-endpoint-6cf5cccfc6-rmdrd                   1/1     Running   0          47m
-noobaa-operator-5c959d5564-qzgqb                   2/2     Running   0          51m
 ```
 
 ### 9) Wait For Default Backingstore to Be Ready (Noobaa-Operator Tab)
