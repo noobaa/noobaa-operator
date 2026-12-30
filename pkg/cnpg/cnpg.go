@@ -303,18 +303,6 @@ func LoadCnpgResources() (*CnpgResources, error) {
 	return cnpgRes, nil
 }
 
-// cnpgExtraRules returns additional RBAC rules required by the CNPG controller
-// binary that are not present in the embedded operator manifest YAML.
-func cnpgExtraRules() []rbacv1.PolicyRule {
-	return []rbacv1.PolicyRule{
-		{
-			APIGroups: []string{"discovery.k8s.io"},
-			Resources: []string{"endpointslices"},
-			Verbs:     []string{"get", "list", "watch"},
-		},
-	}
-}
-
 // modifyCnpgRbac modifies the RBAC resources for CloudNativePG operator
 func modifyCnpgRbac(cnpgRes *CnpgResources) {
 
@@ -330,9 +318,8 @@ func modifyCnpgRbac(cnpgRes *CnpgResources) {
 			Name:      cnpgManagerRoleName,
 			Namespace: options.Namespace,
 		},
-		// we copy the rules from the cluster role and add any extra rules
-		// that the CNPG controller needs but are not in the embedded manifest
-		Rules: append(cnpgRes.CnpgManagerClusterRole.Rules, cnpgExtraRules()...),
+		// we copy the rules from the cluster role
+		Rules: cnpgRes.CnpgManagerClusterRole.Rules,
 	}
 
 	// add role binding for the role
@@ -645,7 +632,7 @@ func getResourcesFromYaml() (*CnpgResources, error) {
 	if cnpgRes.WebhooksService == nil {
 		return nil, fmt.Errorf("required Service not found in manifest")
 	}
-	expectedNumberOfCrds := 10
+	expectedNumberOfCrds := 11
 	if len(cnpgRes.CRDs) != expectedNumberOfCrds {
 		return nil, fmt.Errorf("expected %d CustomResourceDefinitions, got %d", expectedNumberOfCrds, len(cnpgRes.CRDs))
 	}
